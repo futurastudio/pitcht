@@ -17,18 +17,10 @@ if (SENTRY_DSN && (SENTRY_ENVIRONMENT === 'production' || process.env.NODE_ENV =
     environment: SENTRY_ENVIRONMENT,
 
     // Performance Monitoring
-    tracesSampleRate: 0.1, // 10% of transactions for performance monitoring
+    tracesSampleRate: 0,
 
-    // Session Replay
-    replaysSessionSampleRate: 0.01, // 1% of sessions
-    replaysOnErrorSampleRate: 1.0, // 100% of sessions with errors
-
-    integrations: [
-      Sentry.replayIntegration({
-        maskAllText: true, // Mask all text for privacy
-        blockAllMedia: true, // Block all media for privacy
-      }),
-    ],
+    // Never capture interview sessions, media or page content via replay.
+    maxBreadcrumbs: 0,
 
     // Don't send errors in development (unless forced)
     beforeSend(event, hint) {
@@ -53,6 +45,9 @@ if (SENTRY_DSN && (SENTRY_ENVIRONMENT === 'production' || process.env.NODE_ENV =
         }
       }
 
+      delete event.request;
+      delete event.user;
+      delete event.extra;
       return event;
     },
 

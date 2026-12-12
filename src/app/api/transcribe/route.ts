@@ -1,23 +1,15 @@
-/**
- * API Route: Transcribe Audio
- * POST /api/transcribe
- *
- * Transcribes audio recordings to text using OpenAI Whisper
- *
- * Security:
- * - CSRF Protection: Validates origin/referer headers
- * - Rate Limiting: 10 requests per hour per user
- */
-
+import { verifiedAccount } from '@/services/practiceServer';
+import { MAX_AUDIO_BYTES } from '@/utils/practiceLimits';
 import { NextRequest, NextResponse } from 'next/server';
 import { transcribeAudio } from '@/services/whisper';
 import { analyzeSpeech } from '@/services/speechAnalyzer';
-import rateLimiter, { RateLimitPresets, getUserIdentifier, formatResetTime } from '@/middleware/rateLimiter';
+import rateLimiter, { RateLimitPresets, formatResetTime } from '@/middleware/rateLimiter';
 
 export async function POST(request: NextRequest) {
   try {
-    // Rate Limiting (20 requests per hour)
-    const userKey = getUserIdentifier(request);
+    const account = await verifiedAccount(request);
+    if (!account) return NextResponse.json({ error: 'Please sign in to continue.' }, { status: 401 });
+    const userKey = 'transcription:' + account.user.id;
     const rateLimit = rateLimiter.check(userKey, RateLimitPresets.TRANSCRIBE);
 
     if (!rateLimit.allowed) {
@@ -38,21 +30,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Parse form data containing the audio file
-    const formData = await request.formData();
-    const audioFile = formData.get('audio') as File | null;
-    const language = formData.get('language') as string | null;
-    const prompt = formData.get('prompt') as string | null;
-
-    // Validate audio file
-    if (!audioFile) {
-      return NextResponse.json(
-        {
-          error: 'Missing required field: audio file is required',
-          transcript: '',
-        },
-        { status: 400 }
-      );
+    if (Number(request.headers.get('content-length')) > MAX_AUDIO_BYTES + 65536) {
+      return NextResponse.json({ error: 'Audio exceeds the 4 MiB upload limit.' }, { status: 413 });
+    }
+    const formData = await request.formData().catch(() => null);
+    const audioFile = formData?.get('audio');
+    const language = formData?.get('language');
+    const prompt = formData?.get('prompt');
+    if (!(audioFile instanceof File) || !audioFile.size ||
+      (language != null && (typeof language !== 'string' || !/^[a-z]{2}$/i.test(language))) ||
+      (prompt != null && (typeof prompt !== 'string' || prompt.length > 1000))) {
+      return NextResponse.json({ error: 'Check the audio file and transcription options.' }, { status: 400 });
+    }
+    if (audioFile.size > MAX_AUDIO_BYTES) {
+      return NextResponse.json({ error: 'Audio exceeds the 4 MiB upload limit.' }, { status: 413 });
     }
 
     // Validate file type
@@ -65,7 +56,7 @@ export async function POST(request: NextRequest) {
       'video/webm', // Some browsers record video with audio
     ];
 
-    if (!validMimeTypes.includes(audioFile.type)) {
+    if (!validMimeTypes.includes(audioFile.type.split(';')[0])) {
       return NextResponse.json(
         {
           error: `Invalid file type: ${audioFile.type}. Supported types: ${validMimeTypes.join(', ')}`,
@@ -101,22 +92,9 @@ export async function POST(request: NextRequest) {
       { status: 200 }
     );
 
-  } catch (error) {
-    console.error('Error in transcribe API:', error);
-
-    // Determine error message
-    const errorMessage = error instanceof Error
-      ? error.message
-      : 'An unexpected error occurred while transcribing audio';
-
-    return NextResponse.json(
-      {
-        error: errorMessage,
-        transcript: '',
-        transcribedAt: new Date().toISOString(),
-      },
-      { status: 500 }
-    );
+  } catch {
+    console.error('transcribe request failed');
+    return NextResponse.json({ error: 'Unable to process this request. Please try again.' }, { status: 500 });
   }
 }
 

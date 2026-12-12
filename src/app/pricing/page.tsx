@@ -337,13 +337,14 @@ export default function PricingPage() {
             <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6">
               <h3 className="text-white font-semibold mb-2">What happens after my free sessions?</h3>
               <p className="text-white/60 text-sm">
-                Your free sessions stay in your history. Upgrade to Pro to keep practicing with unlimited sessions. Your data is never deleted.
+                Your free sessions stay in your history. Upgrade to Pro to keep practicing with unlimited sessions. You can review your saved answers in History.
               </p>
             </div>
             <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6">
               <h3 className="text-white font-semibold mb-2">Do you offer refunds?</h3>
               <p className="text-white/60 text-sm">
-                Yes! We offer a 30-day money-back guarantee. If you&apos;re not satisfied, contact us for a full refund.
+                For a refund request, email <a className="underline" href="mailto:contact@pitcht.us">contact@pitcht.us</a> from your account address.
+                Include the charge date. See the <Link className="underline" href="/terms">Terms of Service</Link> for details.
               </p>
             </div>
           </div>

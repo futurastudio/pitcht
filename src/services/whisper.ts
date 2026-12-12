@@ -49,8 +49,7 @@ export async function transcribeAudio(
       duration: transcription.duration,
       language: transcription.language,
     };
-  } catch (error) {
-    console.error('Error transcribing audio with Whisper:', error);
+  } catch {
     throw new Error('Failed to transcribe audio. Please try again.');
   }
 }

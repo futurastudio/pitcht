@@ -1,44 +1,15 @@
-/**
- * API Route: Generate Questions
- * POST /api/generate-questions
- *
- * Generates AI-powered interview questions based on user context
- *
- * Security:
- * - CSRF Protection: Validates origin/referer headers
- * - Rate Limiting: 10 requests per hour per user
- */
-
+import { verifiedAccount, canStartPractice } from '@/services/practiceServer';
+import { MAX_CONTEXT_CHARS } from '@/utils/practiceLimits';
 import { NextRequest, NextResponse } from 'next/server';
 import { generateQuestions } from '@/services/claude';
 import { SessionContext, GenerateQuestionsResponse } from '@/types/interview';
 import rateLimiter, { RateLimitPresets, formatResetTime } from '@/middleware/rateLimiter';
-import { createClient } from '@supabase/supabase-js';
 
 export async function POST(request: NextRequest) {
   try {
-    // Auth check — require a valid Supabase session token (same pattern as generate-feedback).
-    // This stops unauthenticated direct API calls from consuming Claude credits.
-    const authHeader = request.headers.get('Authorization');
-    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
-
-    if (!token) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const supabaseClient = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!
-    );
-    const { data: { user }, error: authError } = await supabaseClient.auth.getUser(token);
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    // Rate Limiting (10 requests per hour) — key by user ID now that we have it,
-    // which is more accurate than falling back to IP.
-    const userKey = `user:${user.id}`;
+    const account = await verifiedAccount(request);
+    if (!account) return NextResponse.json({ error: 'Please sign in to continue.' }, { status: 401 });
+    const userKey = 'questions:' + account.user.id;
     const rateLimit = rateLimiter.check(userKey, RateLimitPresets.AI_ENDPOINT);
 
     if (!rateLimit.allowed) {
@@ -60,7 +31,11 @@ export async function POST(request: NextRequest) {
     }
 
     // Parse request body
-    const body: SessionContext = await request.json();
+    const body: SessionContext | null = await request.json().catch(() => null);
+    if (!body || (body.context != null && (typeof body.context !== 'string' || body.context.length > MAX_CONTEXT_CHARS))
+      || (body.difficulty != null && !['beginner', 'intermediate', 'advanced'].includes(body.difficulty))) {
+      return NextResponse.json({ error: 'Check the description and keep it under 20,000 characters.' }, { status: 400 });
+    }
 
     // Validate required fields (context is optional — users can leave it blank)
     if (!body.sessionType) {
@@ -86,7 +61,16 @@ export async function POST(request: NextRequest) {
     }
 
     // Generate questions using Claude
-    const questions = await generateQuestions(body);
+    const allowed = await canStartPractice(account);
+    if (allowed === null) {
+      return NextResponse.json({ error: 'Unable to check your plan. Please try again.' }, { status: 503 });
+    }
+    if (!allowed) {
+      return NextResponse.json({ error: 'You have used your three free sessions.' }, { status: 403 });
+    }
+    const questions = await generateQuestions({
+      sessionType: body.sessionType, context: body.context ?? '', difficulty: body.difficulty,
+    });
 
     // Prepare response
     const response: GenerateQuestionsResponse = {
@@ -97,22 +81,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(response, { status: 200 });
 
-  } catch (error) {
-    console.error('Error in generate-questions API:', error);
-
-    // Determine error message
-    const errorMessage = error instanceof Error
-      ? error.message
-      : 'An unexpected error occurred while generating questions';
-
-    return NextResponse.json(
-      {
-        error: errorMessage,
-        questions: [],
-        generatedAt: new Date().toISOString(),
-      },
-      { status: 500 }
-    );
+  } catch {
+    console.error('generate-questions request failed');
+    return NextResponse.json({ error: 'Unable to process this request. Please try again.' }, { status: 500 });
   }
 }
 

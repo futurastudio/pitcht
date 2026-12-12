@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { use } from 'react';
 import { useRouter } from 'next/navigation';
-import { Briefcase, TrendingUp, Target, Sparkles, BarChart3, BookOpen, Lightbulb, ListChecks, type LucideIcon } from 'lucide-react';
+import { Briefcase, GraduationCap, TrendingUp, Target, Sparkles, BarChart3, BookOpen, Lightbulb, ListChecks, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useInterview } from '@/context/InterviewContext';
 import { getSessionDetails, getVideoUrl } from '@/services/sessionManager';
@@ -111,19 +111,21 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
 
   // Load video when recording selected
   useEffect(() => {
+    let cancelled = false;
     const loadVideo = async () => {
-      if (selectedRecording && selectedRecording.video_url) {
+      if (user && selectedRecording?.video_url?.startsWith(user.id + '/')) {
         try {
           const signedUrl = await getVideoUrl(selectedRecording.video_url);
-          setVideoSrc(signedUrl);
+          if (!cancelled) setVideoSrc(signedUrl);
         } catch (error) {
           console.error('Failed to load video:', error);
         }
       }
     };
 
-    loadVideo();
-  }, [selectedRecording]);
+    void loadVideo();
+    return () => { cancelled = true; };
+  }, [selectedRecording, user]);
 
   if (loading || isLoading || !user) {
     return (
@@ -195,6 +197,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                 {(() => {
                   const map: Record<string, { Icon: LucideIcon; label: string }> = {
                     'job-interview': { Icon: Briefcase, label: 'Job Interview' },
+                    'internship-interview': { Icon: GraduationCap, label: 'Internship Interview' },
                     'sales-pitch': { Icon: TrendingUp, label: 'Sales Pitch' },
                     'presentation': { Icon: Target, label: 'Presentation' },
                   };
@@ -231,12 +234,16 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
               </h2>
 
               <div className="space-y-2 max-h-[calc(100vh-200px)] overflow-y-auto pr-2 custom-scrollbar">
-                {session.recordings.map((rec, idx) => {
+                {session.recordings.map((rec) => {
                   const question = session.questions.find(q => q.id === rec.question_id);
                   return (
                     <button
                       key={rec.id}
-                      onClick={() => setSelectedRecording(rec)}
+                      onClick={() => {
+                        if (rec === selectedRecording) return;
+                        setVideoSrc(null);
+                        setSelectedRecording(rec);
+                      }}
                       className={`w-full text-left p-3.5 rounded-xl border transition-all duration-200 group ${
                         selectedRecording?.id === rec.id
                           ? 'bg-white/15 border-white/30 shadow-lg ring-1 ring-white/20'

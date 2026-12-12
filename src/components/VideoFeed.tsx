@@ -178,6 +178,7 @@ export default function VideoFeed() {
     const audioChunksRef = useRef<Blob[]>([]);
     // Track the live stream so we can stop it before each new getUserMedia call
     const streamRef = useRef<MediaStream | null>(null);
+    const cameraRequest = useRef(0);
 
     const [tracker] = useState(() => FaceTracker.getInstance());
     const [isTrackerReady, setIsTrackerReady] = useState(false);
@@ -236,6 +237,7 @@ export default function VideoFeed() {
 
     // ── Camera acquisition (also called on retry) ───────────────────────────
     const setupCamera = useCallback(async (trigger: PermissionPromptTrigger = 'initial') => {
+        const request = ++cameraRequest.current;
         // Stop any existing stream before requesting a new one
         if (streamRef.current) {
             streamRef.current.getTracks().forEach(t => t.stop());
@@ -258,6 +260,11 @@ export default function VideoFeed() {
                 audio: true,
             });
 
+            // A slow permission prompt can outlive the page or the signed-in account.
+            if (request !== cameraRequest.current) {
+                stream.getTracks().forEach(track => track.stop());
+                return;
+            }
             streamRef.current = stream;
             if (videoRef.current) videoRef.current.srcObject = stream;
 
@@ -280,7 +287,7 @@ export default function VideoFeed() {
 
             // Audio-only recorder (smaller files for Whisper transcription)
             const audioStream = new MediaStream(stream.getAudioTracks());
-            const audioRecorder = new MediaRecorder(audioStream, { mimeType: 'audio/webm' });
+            const audioRecorder = new MediaRecorder(audioStream, { mimeType: 'audio/webm', audioBitsPerSecond: 96000 });
             audioRecorder.ondataavailable = (e) => {
                 if (e.data.size > 0) audioChunksRef.current.push(e.data);
             };
@@ -291,52 +298,10 @@ export default function VideoFeed() {
                 ...(await getAnalyticsBaseProps()),
                 permission_prompt_trigger: trigger,
             });
-
-            // ── Pre-flush MediaRecorder encoders ────────────────────────────
-            //
-            // VP8/Opus encoders take ~300-500ms to produce their first frame
-            // on a cold start. If the user hits "Record" within that window,
-            // the visible recording lags behind reality — the camera looks
-            // frozen, then the recording "catches up" a moment later.
-            //
-            // We work around this by running a tiny throwaway start/stop
-            // cycle right after the recorder is constructed, well before
-            // the user could possibly press Record. The ondataavailable
-            // handler will push warmup chunks into chunksRef.current, but
-            // window.startRecording() resets that array to [] before the
-            // real recording starts, so warmup data is discarded cleanly.
-            //
-            // Best-effort. If it throws (some browsers don't allow rapid
-            // start/stop), we just continue — the user gets the standard
-            // first-frame lag, but everything else still works.
-            try {
-                if (mediaRecorder.state === 'inactive') {
-                    mediaRecorder.start();
-                    if (audioRecorder.state === 'inactive') {
-                        audioRecorder.start();
-                    }
-                    setTimeout(() => {
-                        try {
-                            if (mediaRecorder.state === 'recording') {
-                                mediaRecorder.stop();
-                            }
-                            if (audioRecorder.state === 'recording') {
-                                audioRecorder.stop();
-                            }
-                            // Drop any warmup chunks. window.startRecording()
-                            // also clears these, but resetting here keeps the
-                            // arrays small in the gap before the user records.
-                            chunksRef.current = [];
-                            audioChunksRef.current = [];
-                        } catch {
-                            // Stop call failed — recorder will recover on next start.
-                        }
-                    }, 150);
-                }
-            } catch {
-                // Pre-flush failed. Non-fatal — proceed without warmup.
-            }
         } catch (err) {
+            if (request !== cameraRequest.current) return;
+            streamRef.current?.getTracks().forEach(track => track.stop());
+            streamRef.current = null;
             console.error('Camera access denied:', err);
             const permissionError = err instanceof Error ? err : null;
             trackEvent(AnalyticsEvents.RECORDING_PERMISSION_DENIED, {
@@ -345,9 +310,9 @@ export default function VideoFeed() {
                 permission_error_name: permissionError?.name ?? 'UnknownError',
                 permission_error_message: permissionError?.message ?? String(err),
             });
-            setCameraStatus('denied');
+            if (request === cameraRequest.current) setCameraStatus('denied');
         } finally {
-            setIsRetrying(false);
+            if (request === cameraRequest.current) setIsRetrying(false);
         }
     }, [getAnalyticsBaseProps, setCameraStatus]);
 
@@ -365,15 +330,21 @@ export default function VideoFeed() {
     useEffect(() => {
         // @ts-expect-error -- window injection (MVP pattern, shared with interview page)
         window.startRecording = () => {
-            if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'inactive') {
-                chunksRef.current = [];
-                audioChunksRef.current = [];
-                mediaRecorderRef.current.start();
-                if (audioRecorderRef.current && audioRecorderRef.current.state === 'inactive') {
-                    audioRecorderRef.current.start();
-                }
-                setTimeout(() => setIsCurrentlyRecording(true), 0);
+            const video = mediaRecorderRef.current;
+            const audio = audioRecorderRef.current;
+            if (!video || !audio || video.state !== 'inactive' || audio.state !== 'inactive') {
+                throw new Error('Recorder is unavailable');
             }
+            chunksRef.current = [];
+            audioChunksRef.current = [];
+            video.start();
+            try {
+                audio.start();
+            } catch (error) {
+                video.stop();
+                throw error;
+            }
+            setIsCurrentlyRecording(true);
         };
 
         // @ts-expect-error -- window injection (MVP pattern)
@@ -428,9 +399,16 @@ export default function VideoFeed() {
             });
         };
 
-        setupCamera();
+        const requestRef = cameraRequest;
+        let cancelled = false;
+        void Promise.resolve().then(() => { if (!cancelled) void setupCamera(); });
 
         return () => {
+            cancelled = true;
+            requestRef.current++;
+            Reflect.deleteProperty(window, 'startRecording');
+            Reflect.deleteProperty(window, 'stopRecording');
+            tracker.stopTracking();
             if (streamRef.current) {
                 streamRef.current.getTracks().forEach(t => t.stop());
             }

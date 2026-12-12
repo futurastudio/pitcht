@@ -1,0 +1,35 @@
+name: Pitcht health
+
+# Read-only operator check. No cron, deployment hook, app secrets or messaging.
+on:
+  workflow_dispatch:
+    inputs:
+      check_heartbeat:
+        description: Require a successful full interview within the last 26 hours
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  health:
+    if: github.repository == 'futurastudio/pitcht' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Require fresh health results from all four services
+        run: node scripts/audit-health.ts
+      - name: Check the last successful interview
+        if: always() && inputs.check_heartbeat
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/audit-health.ts --heartbeat

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
-import { Analytics } from "@vercel/analytics/next";
+import { PublicAnalytics } from "@/components/PublicAnalytics";
 import { AuthProvider } from "@/context/AuthContext";
 import { InterviewProvider } from "@/context/InterviewContext";
 import { CameraProvider } from "@/context/CameraContext";
@@ -57,7 +57,7 @@ export default function RootLayout({
             </InterviewProvider>
           </AuthProvider>
           {/* Analytics */}
-          <Analytics />
+          <PublicAnalytics />
           {/* Toast Notifications */}
           <Toaster position="top-right" richColors />
         </PostHogProvider>

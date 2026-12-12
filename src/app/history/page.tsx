@@ -3,14 +3,14 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Briefcase, TrendingUp, Target, FileText, Calendar } from 'lucide-react';
+import { Briefcase, GraduationCap, TrendingUp, Target, FileText, Calendar } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { getUserSessions, getUserProgressData } from '@/services/sessionManager';
 import SessionCard from '@/components/SessionCard';
 import ProgressMetrics from '@/components/ProgressMetrics';
 import Header from '@/components/Header';
 
-type SessionType = 'all' | 'job-interview' | 'sales-pitch' | 'presentation';
+type SessionType = 'all' | 'job-interview' | 'internship-interview' | 'sales-pitch' | 'presentation';
 
 interface Session {
   id: string;
@@ -20,7 +20,7 @@ interface Session {
   completed_at: string | null;
   status: string;
   questions: { count: number }[];
-  recordings: { count: number }[];
+  recordings: { duration: number | null }[];
 }
 
 interface RecordingMetric {
@@ -37,7 +37,6 @@ export default function HistoryPage() {
   const router = useRouter();
   const { user, loading } = useAuth();
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [filteredSessions, setFilteredSessions] = useState<Session[]>([]);
   const [progressData, setProgressData] = useState<RecordingMetric[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [filter, setFilter] = useState<SessionType>('all');
@@ -60,7 +59,6 @@ export default function HistoryPage() {
       try {
         const data = await getUserSessions(user.id);
         setSessions(data as Session[]);
-        setFilteredSessions(data as Session[]);
       } catch (error) {
         console.error('Error fetching sessions:', error);
       } finally {
@@ -108,14 +106,7 @@ export default function HistoryPage() {
     fetchProgress();
   }, [user, refreshCount]);
 
-  // Filter sessions
-  useEffect(() => {
-    if (filter === 'all') {
-      setFilteredSessions(sessions);
-    } else {
-      setFilteredSessions(sessions.filter(s => s.session_type === filter));
-    }
-  }, [filter, sessions]);
+  const filteredSessions = filter === 'all' ? sessions : sessions.filter(s => s.session_type === filter);
 
   // Group sessions by date
   const groupSessionsByDate = (sessions: Session[]) => {
@@ -265,6 +256,17 @@ export default function HistoryPage() {
           >
             <Briefcase className="w-3.5 h-3.5" strokeWidth={1.75} />
             Job Interview ({sessions.filter(s => s.session_type === 'job-interview').length})
+          </button>
+          <button
+            onClick={() => setFilter('internship-interview')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium transition-all ${
+              filter === 'internship-interview'
+                ? 'bg-white text-black'
+                : 'bg-white/10 text-white/70 hover:bg-white/20'
+            }`}
+          >
+            <GraduationCap className="w-3.5 h-3.5" strokeWidth={1.75} />
+            Internship Interview ({sessions.filter(s => s.session_type === 'internship-interview').length})
           </button>
           <button
             onClick={() => setFilter('sales-pitch')}

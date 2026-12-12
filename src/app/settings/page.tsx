@@ -16,9 +16,6 @@ export default function SettingsPage() {
   const { user, subscriptionStatus, signOut, refreshSubscriptionStatus } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingPortal, setIsLoadingPortal] = useState(false);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [deleteConfirmText, setDeleteConfirmText] = useState('');
-  const [isDeleting, setIsDeleting] = useState(false);
 
   // SMS Accountability Agent state
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -143,7 +140,7 @@ export default function SettingsPage() {
         console.error('Error creating portal session:', data.error);
         if (response.status === 404) {
           toast.error('Unable to access billing portal.', {
-            description: 'This can happen when switching Stripe accounts. Contact support or re-subscribe from the Pricing page.',
+            description: 'No current subscription was found. If you have a charge, contact support before starting another checkout.',
             duration: 8000,
           });
         } else {
@@ -155,59 +152,6 @@ export default function SettingsPage() {
       console.error('Error:', error);
       toast.error('Failed to open billing portal. Please try again.');
       setIsLoadingPortal(false);
-    }
-  };
-
-  const handleDeleteAccount = async () => {
-    if (!user) return;
-    if (deleteConfirmText !== 'DELETE') {
-      toast.error('Please type DELETE to confirm account deletion.');
-      return;
-    }
-
-    setIsDeleting(true);
-    try {
-      // Get current session token from Supabase
-      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
-
-      if (sessionError || !session) {
-        toast.error('Authentication error. Please sign in again and try deleting your account.');
-        setIsDeleting(false);
-        setShowDeleteConfirm(false);
-        setDeleteConfirmText('');
-        return;
-      }
-
-      const token = session.access_token;
-
-      const response = await apiFetch('/api/delete-account', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
-        },
-      });
-
-      const data = await response.json();
-
-      if (response.ok) {
-        toast.success('Your account has been permanently deleted.');
-        // Sign out and redirect
-        await signOut();
-        router.push('/');
-      } else {
-        console.error('Delete account error:', data.error);
-        toast.error(data.message || 'Failed to delete account. Please try again or contact support.');
-        setIsDeleting(false);
-        setShowDeleteConfirm(false);
-        setDeleteConfirmText('');
-      }
-    } catch (error) {
-      console.error('Error deleting account:', error);
-      toast.error('An error occurred while deleting your account. Please try again or contact support.');
-      setIsDeleting(false);
-      setShowDeleteConfirm(false);
-      setDeleteConfirmText('');
     }
   };
 
@@ -401,6 +345,15 @@ export default function SettingsPage() {
           </div>
         )}
 
+        {!subscriptionStatus.isPremium && (
+          <div className="mb-6 text-center text-sm text-white/75">
+            Already have a subscription?{' '}
+            <button type="button" className="underline underline-offset-4" onClick={handleManageSubscription} disabled={isLoadingPortal}>
+              {isLoadingPortal ? 'Opening billing…' : 'Manage existing billing'}
+            </button>
+          </div>
+        )}
+
         {/* SMS Accountability Agent */}
         <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-3xl p-8 mb-6">
           <div className="flex items-start justify-between mb-2">
@@ -522,18 +475,16 @@ export default function SettingsPage() {
               </button>
             </div>
 
-            {/* Delete Account */}
             <div className="pt-6 border-t border-red-500/30">
-              <h3 className="text-lg font-semibold text-red-400 mb-2">Delete Account</h3>
-              <p className="text-white/60 text-sm mb-4">
-                Permanently delete your account and all associated data. This action cannot be undone.
+              <h3 className="text-lg font-semibold mb-2">Request account deletion</h3>
+              <p className="text-white/75 text-sm mb-3">
+                Self-service deletion is temporarily unavailable. To request deletion of your account
+                and recordings, email us from the address you use for Pitcht. You can cancel a paid
+                plan separately under Manage Subscription &amp; Billing.
               </p>
-              <button
-                onClick={() => setShowDeleteConfirm(true)}
-                className="px-6 py-3 bg-red-500/20 hover:bg-red-500/30 border border-red-500/50 transition-all duration-200 rounded-full font-semibold"
-              >
-                Delete My Account
-              </button>
+              <a className="text-purple-300 underline underline-offset-4" href="mailto:contact@pitcht.us?subject=Pitcht%20account%20deletion">
+                contact@pitcht.us
+              </a>
             </div>
           </div>
         </div>
@@ -549,77 +500,6 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {/* Delete Account Confirmation Modal */}
-      {showDeleteConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          {/* Backdrop */}
-          <div
-            className="absolute inset-0 bg-black/80 backdrop-blur-sm"
-            onClick={() => {
-              if (!isDeleting) {
-                setShowDeleteConfirm(false);
-                setDeleteConfirmText('');
-              }
-            }}
-          />
-
-          {/* Modal */}
-          <div className="relative bg-gradient-to-br from-gray-900 to-gray-800 border border-red-500/30 rounded-3xl p-8 max-w-md w-full shadow-2xl">
-            <h3 className="text-2xl font-bold text-red-400 mb-4">Delete Account?</h3>
-
-            <div className="space-y-4 mb-6">
-              <p className="text-white/80">
-                This will permanently delete:
-              </p>
-              <ul className="list-disc list-inside space-y-2 text-white/60 text-sm ml-4">
-                <li>All your practice sessions and recordings</li>
-                <li>All video files and transcripts</li>
-                <li>Your subscription and billing history</li>
-                <li>Your account and profile data</li>
-              </ul>
-              <p className="text-red-400 font-semibold inline-flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4" strokeWidth={1.75} />
-                This action cannot be undone!
-              </p>
-            </div>
-
-            <div className="mb-6">
-              <label className="block text-white/80 text-sm mb-2">
-                Type <span className="font-bold text-red-400">DELETE</span> to confirm:
-              </label>
-              <input
-                type="text"
-                value={deleteConfirmText}
-                onChange={(e) => setDeleteConfirmText(e.target.value)}
-                placeholder="DELETE"
-                disabled={isDeleting}
-                className="w-full px-4 py-3 bg-white/10 border border-white/20 rounded-xl text-white placeholder-white/30 focus:outline-none focus:border-red-500/50 disabled:opacity-50"
-                autoFocus
-              />
-            </div>
-
-            <div className="flex gap-3">
-              <button
-                onClick={() => {
-                  setShowDeleteConfirm(false);
-                  setDeleteConfirmText('');
-                }}
-                disabled={isDeleting}
-                className="flex-1 px-6 py-3 bg-white/10 hover:bg-white/20 border border-white/20 transition-all duration-200 rounded-full font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleDeleteAccount}
-                disabled={isDeleting || deleteConfirmText !== 'DELETE'}
-                className="flex-1 px-6 py-3 bg-red-500/20 hover:bg-red-500/30 border border-red-500/50 transition-all duration-200 rounded-full font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {isDeleting ? 'Deleting...' : 'Delete Forever'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </main>
   );
 }

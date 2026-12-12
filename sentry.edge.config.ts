@@ -13,6 +13,13 @@ if (SENTRY_DSN && (SENTRY_ENVIRONMENT === 'production' || process.env.NODE_ENV =
   Sentry.init({
     dsn: SENTRY_DSN,
     environment: SENTRY_ENVIRONMENT,
-    tracesSampleRate: 0.1,
+    tracesSampleRate: 0,
+    maxBreadcrumbs: 0,
+    beforeSend(event) {
+      delete event.request;
+      delete event.user;
+      delete event.extra;
+      return event;
+    },
   });
 }

@@ -1,21 +1,11 @@
-/**
- * API Route: Generate Feedback
- * POST /api/generate-feedback
- *
- * Generates AI-powered coaching feedback based on transcript and performance metrics
- *
- * Security:
- * - CSRF Protection: Validates origin/referer headers
- * - Rate Limiting: 20 requests per hour per user
- */
-
+import { verifiedAccount } from '@/services/practiceServer';
+import { MAX_CONTEXT_CHARS } from '@/utils/practiceLimits';
 import { NextRequest, NextResponse } from 'next/server';
 import { generateFeedback } from '@/services/claude';
 import { analyzeSpeech } from '@/services/speechAnalyzer';
 import type { SessionType } from '@/types/interview';
 import type { Diagnosis } from '@/utils/diagnosisTaxonomy';
-import rateLimiter, { RateLimitPresets, getUserIdentifier, formatResetTime } from '@/middleware/rateLimiter';
-import { createClient } from '@supabase/supabase-js';
+import rateLimiter, { RateLimitPresets, formatResetTime } from '@/middleware/rateLimiter';
 
 export interface GenerateFeedbackRequest {
   sessionType: SessionType;
@@ -67,26 +57,9 @@ export interface GenerateFeedbackResponse {
 
 export async function POST(request: NextRequest) {
   try {
-    // Auth check — require a valid Supabase session token
-    const authHeader = request.headers.get('Authorization');
-    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
-
-    if (!token) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const supabase = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!
-    );
-    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    // Rate Limiting (20 requests per hour)
-    const userKey = getUserIdentifier(request);
+    const account = await verifiedAccount(request);
+    if (!account) return NextResponse.json({ error: 'Please sign in to continue.' }, { status: 401 });
+    const userKey = 'feedback:' + account.user.id;
     const rateLimit = rateLimiter.check(userKey, RateLimitPresets.GENERATE_FEEDBACK);
 
     if (!rateLimit.allowed) {
@@ -108,13 +81,16 @@ export async function POST(request: NextRequest) {
     }
 
     // Parse request body
-    const body: GenerateFeedbackRequest = await request.json();
-
-    // Validate required fields
-    if (!body.sessionType || !body.questionText || !body.transcript) {
+    const body: GenerateFeedbackRequest | null = await request.json().catch(() => null);
+    if (!body || !['job-interview', 'internship-interview', 'presentation', 'sales-pitch'].includes(body.sessionType)
+        || typeof body.questionText !== 'string' || !body.questionText.trim() || body.questionText.length > 5000
+        || typeof body.transcript !== 'string' || !body.transcript.trim() || body.transcript.length > 40_000
+        || (body.context != null && (typeof body.context !== 'string' || body.context.length > MAX_CONTEXT_CHARS))
+        || (body.dominantEmotion != null && (typeof body.dominantEmotion !== 'string' || body.dominantEmotion.length > 60))
+        || [body.eyeContactPercentage, body.presenceScore, body.duration].some(n => n != null && !Number.isFinite(n))) {
       return NextResponse.json(
         {
-          error: 'Missing required fields: sessionType, questionText, and transcript are required',
+          error: 'Check the question, transcript and interview details.',
         },
         { status: 400 }
       );
@@ -158,21 +134,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(response, { status: 200 });
 
-  } catch (error) {
-    console.error('Error in generate-feedback API:', error);
-
-    // Determine error message
-    const errorMessage = error instanceof Error
-      ? error.message
-      : 'An unexpected error occurred while generating feedback';
-
-    return NextResponse.json(
-      {
-        error: errorMessage,
-        generatedAt: new Date().toISOString(),
-      },
-      { status: 500 }
-    );
+  } catch {
+    console.error('generate-feedback request failed');
+    return NextResponse.json({ error: 'Unable to process this request. Please try again.' }, { status: 500 });
   }
 }
 

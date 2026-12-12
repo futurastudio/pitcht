@@ -2,7 +2,8 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { Briefcase, TrendingUp, Target, FileText, HelpCircle, Clock, Video, Trash2, type LucideIcon } from 'lucide-react';
+import { recordingDurationLabel } from '@/utils/recording';
+import { Briefcase, GraduationCap, TrendingUp, Target, FileText, HelpCircle, Clock, Video, Trash2, type LucideIcon } from 'lucide-react';
 import { deleteSession } from '@/services/sessionManager';
 
 interface SessionCardProps {
@@ -14,47 +15,40 @@ interface SessionCardProps {
     completed_at: string | null;
     status: string;
     questions: { count: number }[];
-    recordings: { count: number }[];
+    recordings: { duration: number | null }[];
   };
   onDelete: () => void;
 }
+
+// Format session type
+const icons: Record<string, LucideIcon> = {
+  'job-interview': Briefcase,
+  'internship-interview': GraduationCap,
+  'sales-pitch': TrendingUp,
+  presentation: Target,
+};
+
+const getSessionLabel = (type: string) => {
+  switch (type) {
+    case 'job-interview':
+      return 'Job Interview';
+    case 'internship-interview':
+      return 'Internship Interview';
+    case 'sales-pitch':
+      return 'Sales Pitch';
+    case 'presentation':
+      return 'Presentation';
+    default:
+      return type;
+  }
+};
 
 export default function SessionCard({ session, onDelete }: SessionCardProps) {
   const [isDeleting, setIsDeleting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const questionCount = session.questions[0]?.count || 0;
-  const recordingCount = session.recordings[0]?.count || 0;
-
-  // Calculate duration (mock for now - will be calculated from recordings later)
-  const estimatedDuration = recordingCount * 2; // Rough estimate: 2 min per recording
-
-  // Format session type
-  const getSessionIcon = (type: string): LucideIcon => {
-    switch (type) {
-      case 'job-interview':
-        return Briefcase;
-      case 'sales-pitch':
-        return TrendingUp;
-      case 'presentation':
-        return Target;
-      default:
-        return FileText;
-    }
-  };
-
-  const getSessionLabel = (type: string) => {
-    switch (type) {
-      case 'job-interview':
-        return 'Job Interview';
-      case 'sales-pitch':
-        return 'Sales Pitch';
-      case 'presentation':
-        return 'Presentation';
-      default:
-        return type;
-    }
-  };
+  const recordingCount = session.recordings.length;
 
   const handleDelete = async () => {
     setIsDeleting(true);
@@ -70,7 +64,7 @@ export default function SessionCard({ session, onDelete }: SessionCardProps) {
     }
   };
 
-  const SessionIcon = getSessionIcon(session.session_type);
+  const SessionIcon = icons[session.session_type] ?? FileText;
 
   return (
     <>
@@ -110,14 +104,14 @@ export default function SessionCard({ session, onDelete }: SessionCardProps) {
         </p>
 
         {/* Stats */}
-        <div className="flex items-center gap-4 mb-4 text-xs text-white/50">
+        <div className="flex flex-wrap items-center gap-4 mb-4 text-xs text-white/50">
           <span className="flex items-center gap-1.5">
             <HelpCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
             <span>{questionCount} questions</span>
           </span>
           <span className="flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
-            <span>{estimatedDuration} min</span>
+            <span>{recordingDurationLabel(session.recordings)}</span>
           </span>
           <span className="flex items-center gap-1.5">
             <Video className="w-3.5 h-3.5" strokeWidth={1.75} />

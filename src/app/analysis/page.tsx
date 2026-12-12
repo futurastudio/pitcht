@@ -1,5 +1,7 @@
 'use client';
 
+import { extractSpeech } from '@/utils/retryAudio';
+import type { Question } from '@/types/interview';
 import { apiFetch } from '@/utils/api';
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -40,6 +42,8 @@ type DbQuestionRow = {
     id: string;
     // DB columns are question_text / position (see sessionManager.ts insert).
     question_text?: string | null;
+    question_type?: Question['type'];
+    difficulty?: number;
     position?: number | null;
 };
 
@@ -66,11 +70,19 @@ function dbRowToRecording(row: DbRecordingRow, question?: DbQuestionRow): Record
 }
 
 function AnalysisContent() {
-    const searchParams = useSearchParams();
-    const router = useRouter();
-    const sessionIdParam = searchParams.get('sessionId');
+    const sessionIdParam = useSearchParams().get('sessionId');
+    return <SessionAnalysis key={sessionIdParam} sessionIdParam={sessionIdParam} />;
+}
 
-    const { recordings: contextRecordings, updateRecording, clearSession, repeatSession, sessionType, sessionContext, questions } = useInterview();
+function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) {
+    const router = useRouter();
+    const interview = useInterview();
+    const { recordings: contextRecordings, updateRecording, clearSession } = interview;
+    const [savedSetup, setSavedSetup] = useState<{ type: string; context: string; questions: Question[] }>();
+    const sessionType = savedSetup?.type ?? interview.sessionType;
+    const sessionContext = savedSetup?.context ?? interview.sessionContext;
+    const questions = savedSetup?.questions ?? interview.questions;
+    const repeatSession = () => interview.repeatSession(savedSetup);
     const { user, loading: authLoading, refreshSubscriptionStatus, subscriptionStatus } = useAuth();
 
     // Pull a fresh subscription/usage snapshot once the analysis page opens.
@@ -89,10 +101,10 @@ function AnalysisContent() {
 
     // DB hydration (post-interview navigation, refresh, deep link with ?sessionId=)
     const [hydratedRecordings, setHydratedRecordings] = useState<Recording[] | null>(null);
-    const [isHydrating, setIsHydrating] = useState<boolean>(Boolean(sessionIdParam));
+    const isHydrating = Boolean(sessionIdParam && hydratedRecordings === null && (user || authLoading));
     const [hydrateError, setHydrateError] = useState<string | null>(null);
 
-    const [selectedRecording, setSelectedRecording] = useState<Recording | null>(null);
+    const [selectedId, setSelectedId] = useState<string>();
     const [videoSrc, setVideoSrc] = useState<string | null>(null);
     const [feedback, setFeedback] = useState<GenerateFeedbackResponse | null>(null);
     const [isGeneratingFeedback, setIsGeneratingFeedback] = useState(false);
@@ -112,25 +124,16 @@ function AnalysisContent() {
     // This kills the class of bug where the client-side context is stale/cleared but the
     // session exists in Supabase (e.g. user navigated back, refreshed, or the browser dropped state).
     const recordings = useMemo<Recording[]>(
-        () => (hydratedRecordings !== null ? hydratedRecordings : contextRecordings),
-        [hydratedRecordings, contextRecordings]
+        () => sessionIdParam ? hydratedRecordings ?? [] : contextRecordings,
+        [sessionIdParam, hydratedRecordings, contextRecordings]
     );
     const hasRecordings = recordings.length > 0;
+    const selectedRecording = recordings.find(r => r.recordingId === selectedId) ?? recordings[0];
 
     // Hydrate the full session (questions + recordings + analyses) from Supabase
     useEffect(() => {
-        if (!sessionIdParam) {
-            setIsHydrating(false);
-            return;
-        }
-        if (authLoading) return; // wait for auth resolution
-        if (!user) {
-            setIsHydrating(false);
-            return;
-        }
+        if (!sessionIdParam || authLoading || !user) return;
         let cancelled = false;
-        setIsHydrating(true);
-        setHydrateError(null);
         (async () => {
             try {
                 const data = await getSessionDetails(sessionIdParam);
@@ -143,6 +146,12 @@ function AnalysisContent() {
                 }
                 const questions: DbQuestionRow[] = (data?.questions as DbQuestionRow[]) || [];
                 const questionMap = new Map<string, DbQuestionRow>(questions.map(q => [q.id, q]));
+                setSavedSetup({
+                    type: data.session_type,
+                    context: data.context ?? '',
+                    questions: questions.slice().sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+                        .map(q => ({ id: q.id, text: q.question_text ?? '', type: q.question_type ?? 'behavioral', difficulty: q.difficulty ?? 3 })),
+                });
                 const rows: DbRecordingRow[] = ((data?.recordings as DbRecordingRow[]) || []).slice().sort((a, b) => {
                     const qa = questionMap.get(a.question_id || '');
                     const qb = questionMap.get(b.question_id || '');
@@ -156,8 +165,6 @@ function AnalysisContent() {
                     setHydrateError('Could not load this session.');
                     setHydratedRecordings([]);
                 }
-            } finally {
-                if (!cancelled) setIsHydrating(false);
             }
         })();
         return () => { cancelled = true; };
@@ -248,24 +255,7 @@ function AnalysisContent() {
     }, [authLoading, isHydrating, user, hydratedRecordings, hasRecordings, sessionIdParam, router]);
 
     useEffect(() => {
-        if (recordings.length > 0 && !selectedRecording) {
-            setSelectedRecording(recordings[0]);
-            return;
-        }
-        // Keep selectedRecording in sync with the latest hydrated row.
-        // Without this, the polling effect refreshes the recordings list
-        // but the right-pane view still references the pre-polling object
-        // (no transcript, missing metrics). Match by recordingId.
-        if (selectedRecording) {
-            const fresh = recordings.find(r => r.recordingId === selectedRecording.recordingId);
-            if (fresh && fresh !== selectedRecording) {
-                setSelectedRecording(fresh);
-            }
-        }
-    }, [recordings, selectedRecording]);
-
-
-    useEffect(() => {
+        let cancelled = false;
         const loadVideo = async () => {
             if (!selectedRecording) {
                 setVideoSrc('');
@@ -277,12 +267,12 @@ function AnalysisContent() {
                 // @ts-expect-error -- window.electron is injected by Electron preload script
                 const isElectron = typeof window !== 'undefined' && window.electron && window.electron.readVideo;
 
-                if (isElectron) {
+                if (isElectron && selectedRecording.videoPath) {
                     // Electron mode: Load video from local filesystem
                     // @ts-expect-error -- window.electron is injected by Electron preload script
                     const result = await window.electron.readVideo(selectedRecording.videoPath);
                     if (result.success) {
-                        setVideoSrc(result.data);
+                        if (!cancelled) setVideoSrc(result.data);
                     } else {
                         console.error('Failed to load video from Electron:', result.error);
                     }
@@ -308,7 +298,7 @@ function AnalysisContent() {
                         if (error) {
                             console.error('Failed to load video from Supabase:', error);
                         } else if (data) {
-                            setVideoSrc(data.signedUrl);
+                            if (!cancelled) setVideoSrc(data.signedUrl);
                         }
                     }
                 }
@@ -317,11 +307,13 @@ function AnalysisContent() {
             }
         };
 
-        loadVideo();
-    }, [selectedRecording]);
+        void loadVideo();
+        return () => { cancelled = true; };
+    }, [selectedRecording, user]);
 
-    // Load existing feedback from database when recording is selected
+    // Never display a late response for a previously selected answer.
     useEffect(() => {
+        let cancelled = false;
         const loadOrGenerateFeedback = async () => {
             if (!selectedRecording) {
                 setFeedback(null);
@@ -347,7 +339,9 @@ function AnalysisContent() {
                         .order('created_at', { ascending: false })
                         .limit(1);
 
+                    if (cancelled) return;
                     if (!error && analyses && analyses.length > 0) {
+                        setIsGeneratingFeedback(false);
                         // Feedback already exists! Use it instead of regenerating
                         const analysis = analyses[0];
                         setFeedback({
@@ -382,6 +376,7 @@ function AnalysisContent() {
                 }
             }
 
+            if (cancelled) return;
             // No existing feedback found - generate new feedback
             setIsGeneratingFeedback(true);
             setFeedbackError(null);
@@ -391,6 +386,7 @@ function AnalysisContent() {
                 const { supabase: supabaseClient } = await import('@/services/supabase');
                 const { data: { session } } = await supabaseClient.auth.getSession();
 
+                if (cancelled || !user || session?.user.id !== user.id) return;
                 const response = await apiFetch('/api/generate-feedback', {
                     method: 'POST',
                     headers: {
@@ -412,8 +408,10 @@ function AnalysisContent() {
 
                 if (response.ok) {
                     const data: GenerateFeedbackResponse = await response.json();
-                    setFeedback(data);
-                    setFeedbackError(null);
+                    if (!cancelled) {
+                        setFeedback(data);
+                        setFeedbackError(null);
+                    }
 
                     // Save analysis to database if we have a recording ID
                     if (selectedRecording.recordingId) {
@@ -439,23 +437,26 @@ function AnalysisContent() {
                     }
                 } else {
                     const errorData = await response.json().catch(() => ({}));
+                    if (cancelled) return;
                     const errorMessage = errorData.error || 'Failed to generate feedback. Please try again.';
                     console.error('Failed to generate feedback:', errorMessage);
                     setFeedback(null);
                     setFeedbackError(errorMessage);
                 }
             } catch (error) {
+                if (cancelled) return;
                 console.error('Error generating feedback:', error);
                 const errorMessage = error instanceof Error ? error.message : 'Network error. Please check your connection and try again.';
                 setFeedback(null);
                 setFeedbackError(errorMessage);
             } finally {
-                setIsGeneratingFeedback(false);
+                if (!cancelled) setIsGeneratingFeedback(false);
             }
         };
 
-        loadOrGenerateFeedback();
-    }, [selectedRecording, sessionType, sessionContext, feedbackRetryNonce]);
+        void loadOrGenerateFeedback();
+        return () => { cancelled = true; };
+    }, [selectedRecording, sessionType, sessionContext, feedbackRetryNonce, user]);
 
     // Retry failed feedback generation by re-running the effect above. Bumping
     // the nonce is the single source of truth for the generate/save pipeline —
@@ -493,14 +494,16 @@ function AnalysisContent() {
             if (!videoResponse.ok) throw new Error('Failed to download recording');
             const videoBlob = await videoResponse.blob();
 
-            // Extract audio (send the video blob — transcribe endpoint handles it)
+            // Keep video out of the transcription request even on retry.
+            const audio = await extractSpeech(videoBlob);
             const formData = new FormData();
-            formData.append('audio', videoBlob, 'recording.webm');
+            formData.append('audio', audio, 'recording.wav');
             if (recording.questionText) {
                 formData.append('prompt', recording.questionText);
             }
 
             const { data: { session } } = await supabase.auth.getSession();
+            if (!user || session?.user.id !== user.id) throw new Error('Please sign in to the original account to retry.');
             const transcribeResponse = await apiFetch('/api/transcribe', {
                 method: 'POST',
                 headers: {
@@ -554,10 +557,6 @@ function AnalysisContent() {
                     : r)
                 : prev
             );
-
-            // Update selected recording so the UI refreshes
-            setSelectedRecording(prev => prev ? { ...prev, transcript, duration, ...speechMetrics } : prev);
-
         } catch (error) {
             console.error('Transcription retry failed:', error);
             setRetryError(error instanceof Error ? error.message : 'Retry failed. Please try again.');
@@ -600,7 +599,15 @@ function AnalysisContent() {
                                 {recordings.map((rec, idx) => (
                                     <button
                                         key={idx}
-                                        onClick={() => setSelectedRecording(rec)}
+                                        onClick={() => {
+                                            if (selectedRecording === rec) return;
+                                            setSelectedId(rec.recordingId);
+                                            setRetryError(null);
+                                            setVideoSrc(null);
+                                            setFeedback(null);
+                                            setFeedbackError(null);
+                                            setIsGeneratingFeedback(false);
+                                        }}
                                         className={`w-full text-left p-3.5 rounded-xl border transition-all duration-200 group ${
                                             selectedRecording === rec
                                                 ? 'bg-white/15 border-white/30 shadow-lg ring-1 ring-white/20'
