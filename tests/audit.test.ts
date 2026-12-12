@@ -89,8 +89,15 @@ function mockClient(mode = '') {
         assert.equal(url.searchParams.get('id'), 'eq.' + sessionId);
         return json([{ id: sessionId }]);
       }
-      if (resource === userId) return json(user);
+      if (resource === userId) return json(mode === 'empty-delete' ? {} : user);
       throw new Error('Unexpected write');
+    }
+    if (resource === userId && deleted.includes(userId)) {
+      if (mode === 'still-present') return json(user);
+      if (mode === 'denied') return json({ code: 'forbidden', message: 'denied' }, 403);
+      return new Response(JSON.stringify({ code: 'user_not_found', message: 'User not found' }), {
+        status: 404, headers: { 'Content-Type': 'application/json', 'X-Supabase-Api-Version': '2024-01-01' },
+      });
     }
     if (resource === userId) return json(mode === 'untagged' ? { ...user, app_metadata: {} } : user);
     if (resource === 'subscriptions') return json(mode === 'subscribed' ? [{ id: 'unexpected' }] : []);
@@ -151,4 +158,16 @@ test('incomplete, failed and unpersisted audit runs cannot pass', async () => {
   assert.equal(passed({ ...run, checkpoints: { playback: ok, cleanup: ok } }), false);
   assert.equal(passed(run), true);
   await assert.rejects(persistRun(mockClient().sb, run), /persist/);
+});
+
+test('cleanup verifies an empty Auth delete response by reading back the exact ID', async () => {
+  const { sb, deleted } = mockClient('empty-delete');
+  await removeFixture(sb, account, fixture);
+  assert.deepEqual(deleted, ['recordings', 'sessions', userId]);
+});
+
+test('cleanup never treats a remaining user or denied lookup as confirmed removal', async () => {
+  for (const mode of ['still-present', 'denied']) {
+    await assert.rejects(removeFixture(mockClient(mode).sb, account, fixture), /unconfirmed/);
+  }
 });

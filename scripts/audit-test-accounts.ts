@@ -112,5 +112,11 @@ export async function removeFixture(sb: SupabaseClient, account: AuditAccount, f
     throw new Error('Synthetic account still contains data.');
   }
   const removed = await sb.auth.admin.deleteUser(account.userId);
-  if (removed.error || removed.data.user?.id !== account.userId) throw new Error('Audit identity deletion unconfirmed.');
+  if (removed.error) throw new Error('Audit identity deletion failed.');
+  // Auth may return an empty success payload. Confirm absence by the same
+  // guarded ID. A stale user, permissions failure or outage must fail the run.
+  const check = await sb.auth.admin.getUserById(account.userId);
+  if (check.data.user || check.error?.status !== 404 || check.error.code !== 'user_not_found') {
+    throw new Error('Audit identity deletion unconfirmed.');
+  }
 }
