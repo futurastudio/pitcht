@@ -756,12 +756,12 @@ export default function InterviewPage() {
     }
 
     return (
-        <main className="relative w-full h-full min-h-screen overflow-hidden">
+        <main className="relative w-full h-full min-h-dvh overflow-hidden">
             <VideoFeed />
 
             {recovery && (
                 <div className="absolute inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-                    <section role="alertdialog" aria-modal="true" aria-labelledby="unsaved-answer" className="w-full max-w-sm rounded-3xl bg-white/10 border border-white/20 p-6 text-white shadow-xl">
+                    <section role="alertdialog" aria-modal="true" aria-labelledby="unsaved-answer" className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-3xl bg-zinc-950/95 sm:bg-white/10 border border-white/20 p-6 text-white shadow-xl">
                         <h2 id="unsaved-answer" className="text-xl font-semibold">Keep a copy of your answer</h2>
                         <p className="my-3 text-sm text-white/85">{recovery.reason}</p>
                         <p className="mb-5 text-sm text-white/80">Download this video before closing the tab or discarding the local copy.</p>
@@ -817,9 +817,9 @@ export default function InterviewPage() {
             )}
 
             {/* Navigation & Tools */}
-            <div className="absolute top-6 left-6 right-6 z-30 flex justify-between items-start pointer-events-none">
+            <div className="absolute top-4 left-3 right-3 sm:top-6 sm:left-6 sm:right-6 z-30 flex flex-wrap gap-y-2 justify-between items-start pointer-events-none">
                 {/* Left side: Back Button + Recording Timer + Transcribing Indicator */}
-                <div className="pointer-events-auto flex items-center gap-3">
+                <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-3">
                     <button
                         onClick={handleBack}
                         className="flex items-center justify-center w-10 h-10 rounded-full bg-white/10 backdrop-blur-xl border border-white/20 text-white hover:bg-white/20 transition-all"
@@ -880,7 +880,7 @@ export default function InterviewPage() {
                 </div>
 
                 {/* Question Counter */}
-                <div className="pointer-events-auto bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-full px-4 py-2">
+                <div className="pointer-events-auto bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-full px-2 sm:px-4 py-2">
                     <span className="text-white/80 font-medium text-sm">
                         Question {currentQuestionIndex + 1} / {questions.length}
                     </span>
@@ -936,7 +936,7 @@ export default function InterviewPage() {
             {/* Exit Without Recording Dialog */}
             {showExitDialog && (
                 <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-                    <div className="relative w-full max-w-md mx-4 bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-8 animate-in fade-in zoom-in duration-200">
+                    <div className="relative w-full max-w-md mx-4 max-h-[90dvh] overflow-y-auto bg-zinc-950/95 sm:bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-8 animate-in fade-in zoom-in duration-200">
                         {/* Icon */}
                         <div className="flex items-center justify-center w-14 h-14 rounded-full bg-amber-400/20 border border-amber-400/30 mx-auto mb-5">
                             <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-amber-300">

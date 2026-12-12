@@ -195,7 +195,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
                 />
 
                 {/* Modal Content */}
-                <div className="relative w-full max-w-lg max-h-[90dvh] overflow-y-auto bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-8 animate-in fade-in zoom-in duration-200">
+                <div className="relative w-full max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain bg-zinc-950/95 sm:bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-5 sm:p-8 animate-in fade-in zoom-in duration-200">
                     {isGenerating ? (
                         <div className="flex flex-col items-center justify-center py-12 space-y-6">
                             <div className="relative w-16 h-16">
@@ -234,7 +234,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
                     ) : (
                         <>
                             <div className="flex justify-between items-center mb-6">
-                                <h2 className="text-2xl font-bold text-white">{sessionTitle} Setup</h2>
+                                <h2 className="text-xl sm:text-2xl font-bold text-white">{sessionTitle} Setup</h2>
                                 <button
                                     onClick={onClose}
                                     className="text-white/50 hover:text-white transition-colors"

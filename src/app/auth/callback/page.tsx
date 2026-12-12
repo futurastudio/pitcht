@@ -15,7 +15,7 @@
 import { Suspense, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/services/supabase';
-import { identifyUser, trackEvent, AnalyticsEvents } from '@/utils/analytics';
+import { trackEvent, AnalyticsEvents } from '@/utils/analytics';
 
 function CallbackHandler() {
   const router = useRouter();
@@ -23,7 +23,7 @@ function CallbackHandler() {
 
   useEffect(() => {
     const code = searchParams.get('code');
-    const next = searchParams.get('next') || '/';
+    const next = searchParams.get('next') === '/pricing' ? '/pricing' : '/';
     const errorParam = searchParams.get('error');
     const errorDescription = searchParams.get('error_description');
 
@@ -46,26 +46,9 @@ function CallbackHandler() {
         console.error('OAuth code exchange error:', error.message);
         router.push('/?error=auth_failed');
       } else {
-        // Notify on new Google signup
-        if (data.user?.id && data.user?.email) {
-          // Only notify if this is a truly new user (created_at ~= now)
-          const createdAt = new Date(data.user.created_at);
-          const now = new Date();
-          const minutesSinceCreation = (now.getTime() - createdAt.getTime()) / 1000 / 60;
-          if (minutesSinceCreation < 5) {
-            fetch('/api/notify-signup', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                userId: data.user.id,
-                email: data.user.email,
-                signupMethod: 'google',
-              }),
-            }).catch((err) => console.error('[auth-callback] Signup notification failed:', err));
-
-            identifyUser(data.user.id, { email: data.user.email, signup_method: 'google' });
-            trackEvent(AnalyticsEvents.SIGNUP_COMPLETED, { method: 'google' });
-          }
+        // AuthContext sends the verified signup notification for both providers.
+        if (data.user && Date.now() - Date.parse(data.user.created_at) < 300_000) {
+          trackEvent(AnalyticsEvents.SIGNUP_COMPLETED, { method: 'google' });
         }
         router.push(next);
       }

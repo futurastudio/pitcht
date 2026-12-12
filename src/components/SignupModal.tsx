@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { toast } from 'sonner';
 import { useAuth } from '@/context/AuthContext';
 import { trackEvent, AnalyticsEvents } from '@/utils/analytics';
 
@@ -62,7 +63,13 @@ export default function SignupModal({ isOpen, onClose, onLogin, onSignupComplete
     }
 
     try {
-      await signUp(email, password);
+      const state = await signUp(email, password);
+      if (state === 'confirm-email') {
+        setPassword('');
+        toast.info('Check your inbox for a confirmation email. If you already have an account, sign in or reset your password.');
+        onClose();
+        return;
+      }
       if (onSignupComplete) {
         onSignupComplete();
       } else {
@@ -95,11 +102,11 @@ export default function SignupModal({ isOpen, onClose, onLogin, onSignupComplete
       />
 
       {/* Modal */}
-      <div className="relative w-full max-w-md bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-8 animate-in fade-in zoom-in duration-200">
+      <div className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain bg-zinc-950/95 sm:bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-5 sm:p-8 animate-in fade-in zoom-in duration-200">
         {/* Close button */}
         <button
           onClick={onClose}
-          className="absolute top-6 right-6 text-white/50 hover:text-white transition-colors"
+          className="absolute top-5 right-5 sm:top-6 sm:right-6 text-white/70 hover:text-white transition-colors"
         >
           <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -107,7 +114,7 @@ export default function SignupModal({ isOpen, onClose, onLogin, onSignupComplete
           </svg>
         </button>
 
-        <h2 className="text-2xl font-bold text-white mb-2">Create Your Free Account</h2>
+        <h2 className="pr-8 text-xl sm:text-2xl font-bold text-white mb-2">Create Your Free Account</h2>
         <p className="text-white/60 text-sm mb-6">3 free sessions included · no credit card required</p>
 
         {error && (

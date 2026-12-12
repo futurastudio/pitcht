@@ -91,7 +91,7 @@ function PermissionCard({ browser, onRetry, onSkip, isRetrying }: PermissionCard
     return (
         // Full-screen overlay — z-50 at root so it sits above the interview page UI
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 backdrop-blur-sm p-4">
-            <div className="w-full max-w-md bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-8 animate-in fade-in zoom-in duration-200">
+            <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain bg-zinc-950/95 sm:bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-5 sm:p-8 animate-in fade-in zoom-in duration-200">
 
                 {/* Icon */}
                 <div className="flex items-center justify-center w-16 h-16 rounded-full bg-red-500/20 border border-red-500/30 mx-auto mb-6">
@@ -437,7 +437,7 @@ export default function VideoFeed() {
                 />
                 <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-transparent to-black/30 pointer-events-none" />
                 {faceTrackingFailed && (
-                    <div className="absolute top-20 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-yellow-500/20 border border-yellow-500/40 backdrop-blur-md px-4 py-2 rounded-full pointer-events-none">
+                    <div className="absolute top-20 left-1/2 -translate-x-1/2 z-20 w-11/12 sm:w-auto flex items-center gap-2 bg-yellow-500/20 border border-yellow-500/40 backdrop-blur-md px-4 py-2 rounded-full pointer-events-none">
                         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-yellow-300 flex-shrink-0">
                             <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
                             <line x1="12" y1="9" x2="12" y2="13"></line>

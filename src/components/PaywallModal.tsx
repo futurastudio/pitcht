@@ -24,7 +24,7 @@ export default function PaywallModal({ isOpen, onClose, reason }: PaywallModalPr
       />
 
       {/* Modal */}
-      <div className="relative w-full max-w-lg bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-8 animate-in fade-in zoom-in duration-200">
+      <div className="relative w-full max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain bg-zinc-950/95 sm:bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-5 sm:p-8 animate-in fade-in zoom-in duration-200">
         <div className="text-center">
           {/* Icon */}
           <div className="w-16 h-16 bg-white/10 border border-white/20 rounded-full mx-auto mb-4 flex items-center justify-center">

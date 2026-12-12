@@ -23,7 +23,7 @@ export default function ContextModal({ isOpen, onClose, onSave, initialContext }
             />
 
             {/* Modal Content */}
-            <div className="relative w-full max-w-lg bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-6 md:p-8 animate-in fade-in zoom-in duration-200">
+            <div className="relative w-full max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain bg-zinc-950/95 sm:bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-5 sm:p-8 animate-in fade-in zoom-in duration-200">
                 <div className="flex justify-between items-center mb-6">
                     <h2 className="text-2xl font-bold text-white">Interview Context</h2>
                     <button

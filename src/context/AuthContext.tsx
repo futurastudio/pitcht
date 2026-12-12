@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
+import { apiFetch } from '@/utils/api';
 import { supabase } from '@/services/supabase';
 import { convertAnonymousToRealAccount } from '@/services/auth';
 import { TRIAL_SESSION_LIMIT } from '@/services/subscriptionManager';
@@ -21,7 +22,7 @@ interface AuthContextType {
   subscriptionStatus: SubscriptionStatus;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
-  signUp: (email: string, password: string) => Promise<void>;
+  signUp: (email: string, password: string) => Promise<'signed-in' | 'confirm-email'>;
   signOut: () => Promise<void>;
   /** Sends a password reset email. The link in the email will route the user
    *  to `/auth/reset-password` where they can set a new password. */
@@ -147,6 +148,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [refreshSubscriptionStatus]);
 
+  // Email confirmations and Google signups both pass through this event
+  // path. Run outside the auth callback and never block a successful login.
+  useEffect(() => {
+    if (!user?.email_confirmed_at || user.is_anonymous || user.app_metadata?.pitcht_audit_run ||
+        !Number.isFinite(Date.parse(user.created_at)) || Date.now() - Date.parse(user.created_at) > 3600_000) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const notify = async (attempt: number) => {
+      if (stopped || owner.current !== user.id) return;
+      const response = await apiFetch('/api/notify-signup', { method: 'POST' }).catch(() => null);
+      if (!stopped && attempt < 2 && (!response || response.status >= 500 || response.status === 429)) {
+        timer = setTimeout(() => void notify(attempt + 1), attempt ? 10_000 : 2000);
+      }
+    };
+    timer = setTimeout(() => void notify(0), 0);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [user]);
+
   const signInWithEmail = async (email: string, password: string) => {
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
@@ -168,19 +187,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error) throw error;
   };
 
-async function sendSignupNotification(userId: string, email: string, signupMethod: 'email' | 'google') {
-  try {
-    await fetch('/api/notify-signup', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, email, signupMethod }),
-    });
-  } catch (err) {
-    // Silent fail — don't block signup on notification error
-    console.error('[auth] Signup notification failed:', err);
-  }
-}
-
   const signUp = async (email: string, password: string) => {
     const { data, error } = await supabase.auth.signUp({
       email,
@@ -188,6 +194,10 @@ async function sendSignupNotification(userId: string, email: string, signupMetho
     });
 
     if (error) throw error;
+
+    // Confirmation-required and duplicate signups can both have a user
+    // object without a session. Neither is an authenticated account.
+    if (!data.session || !data.user) return 'confirm-email' as const;
 
     // If there was an anonymous user, convert their data
     const anonymousUserId = localStorage.getItem('pitcht_anonymous_user_id');
@@ -203,12 +213,8 @@ async function sendSignupNotification(userId: string, email: string, signupMetho
 
     setUser(data.user);
 
-    // Notify on new signup
-    if (data.user?.id && data.user?.email) {
-      await sendSignupNotification(data.user.id, data.user.email, 'email');
-      identifyUser(data.user.id, { email: data.user.email, signup_method: 'email' });
-      trackEvent(AnalyticsEvents.SIGNUP_COMPLETED, { method: 'email' });
-    }
+    trackEvent(AnalyticsEvents.SIGNUP_COMPLETED, { method: 'email' });
+    return 'signed-in' as const;
   };
 
   const signOut = async () => {

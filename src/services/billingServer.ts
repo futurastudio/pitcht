@@ -24,7 +24,7 @@ export function billingConfig(env: NodeJS.ProcessEnv) {
   const key = env.STRIPE_SECRET_KEY?.trim();
   const supabase = env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  const mode = key?.match(/^[rs]k_(live|test)_/)?.[1];
+  const mode = key?.startsWith('rkcs_test_') ? 'test' : key?.match(/^[rs]k_(live|test)_/)?.[1];
   const live = mode === 'live';
   const prices = [env.NEXT_PUBLIC_STRIPE_PRICE_MONTHLY, env.NEXT_PUBLIC_STRIPE_PRICE_ANNUAL]
     .map(value => value?.trim() || '');

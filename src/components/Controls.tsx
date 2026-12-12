@@ -15,8 +15,8 @@ interface ControlsProps {
 
 export default function Controls({ isRecording, onToggleRecording, onPreviousQuestion, onNextQuestion, currentQuestionIndex, recordingDuration = 0, isTranscribing = false, recordingDisabled = false }: ControlsProps) {
     return (
-        <div className="absolute bottom-10 left-1/2 transform -translate-x-1/2 z-20">
-            <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-full px-6 py-4 flex items-center space-x-6">
+        <div className="absolute bottom-12 sm:bottom-10 left-1/2 transform -translate-x-1/2 z-20">
+            <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-full px-4 py-2 sm:px-6 sm:py-4 flex items-center space-x-4 sm:space-x-6">
 
                 {/* Previous Question */}
                 <button

@@ -182,7 +182,7 @@ export default function HistoryPage() {
   }
 
   return (
-    <main className="min-h-screen text-white p-8 pb-24 relative">
+    <main className="min-h-screen text-white px-4 pt-6 sm:px-8 sm:pt-8 pb-24 relative [overflow-wrap:anywhere]">
       {/* Background Gradient Overlay */}
       <div className="absolute inset-0 bg-black/80 backdrop-blur-md -z-10" />
 
@@ -190,9 +190,9 @@ export default function HistoryPage() {
 
       <div className="max-w-5xl mx-auto mt-20 relative z-10">
         {/* Page Header */}
-        <div className="flex justify-between items-center mb-8">
+        <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between sm:items-center mb-6 sm:mb-8">
           <div>
-            <h1 className="text-4xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-white to-white/60">
+            <h1 className="text-3xl sm:text-4xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-white to-white/60">
               Session History
             </h1>
             <p className="text-white/60 text-sm mt-2">

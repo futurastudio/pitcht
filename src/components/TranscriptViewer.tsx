@@ -67,11 +67,11 @@ export default function TranscriptViewer({
     const wordCount = transcript.split(/\s+/).filter(w => w.length > 0).length;
 
     return (
-        <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6 shadow-xl">
+        <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-4 sm:p-6 shadow-xl">
             {/* Header */}
-            <div className="flex items-center justify-between mb-4 pb-4 border-b border-white/10">
+            <div className="flex flex-wrap items-center gap-2 justify-between mb-4 pb-4 border-b border-white/10">
                 <h3 className="text-white font-semibold text-lg">Transcript</h3>
-                <div className="flex items-center gap-4 text-sm">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
                     {duration && (
                         <div className="text-white/60">
                             <span className="font-medium text-white/80">{Math.round(duration)}s</span> duration

@@ -70,7 +70,7 @@ export default function Dashboard() {
   };
 
   return (
-    <main className="min-h-screen relative overflow-hidden flex flex-col items-center justify-center p-8">
+    <main className="min-h-screen relative overflow-hidden flex flex-col items-center justify-center px-4 pt-24 pb-16 sm:px-8 md:pb-24">
       {/* Header with Sign In */}
       <Header />
 
@@ -80,7 +80,7 @@ export default function Dashboard() {
       {/* Grid Pattern Overlay */}
       <div className="absolute inset-0 bg-[url('/grid.svg')] opacity-10 -z-10" />
 
-      <div className="max-w-5xl w-full space-y-12 z-10">
+      <div className="max-w-5xl w-full space-y-8 sm:space-y-12 z-10">
         <div className="text-center space-y-3 max-w-2xl mx-auto">
           {/* Value-prop headline — same for everyone, regardless of auth state.
               The wordmark still appears in the Header, so we don't need to
@@ -119,7 +119,7 @@ export default function Dashboard() {
             <button
               key={session.id}
               onClick={() => handleSelectSession(session)}
-              className="group relative flex flex-col items-start p-8 rounded-3xl bg-white/10 hover:bg-white/20 border border-white/20 hover:border-white/40 backdrop-blur-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl text-left overflow-hidden"
+              className="group relative flex flex-col items-start p-6 sm:p-8 rounded-3xl bg-white/10 hover:bg-white/20 border border-white/20 hover:border-white/40 backdrop-blur-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl text-left overflow-hidden"
             >
               {/* Hover Gradient Glow */}
               <div className={`absolute inset-0 bg-gradient-to-br ${session.color} opacity-0 group-hover:opacity-10 transition-opacity duration-500`} />

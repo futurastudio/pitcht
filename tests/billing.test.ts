@@ -228,6 +228,10 @@ const testConfig: NodeJS.ProcessEnv = {
 
 test('billing config rejects mixed modes and sandbox writes against an undesignated hosted project', () => {
   assert.equal(billingConfig(testConfig).live, false);
+  const temporary = { ...testConfig, STRIPE_SECRET_KEY: ['rkcs', 'test', 'dummy'].join('_') };
+  assert.equal(billingConfig(temporary).live, false);
+  assert.throws(() => billingConfig({ ...temporary, VERCEL_ENV: 'production' }));
+  assert.throws(() => billingConfig({ ...temporary, STRIPE_SECRET_KEY: ['rkcs', 'live', 'dummy'].join('_') }));
   const live = { ...testConfig, VERCEL_ENV: 'production', STRIPE_SECRET_KEY: ['rk', 'live', 'dummy'].join('_'),
     NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ['pk', 'live', 'dummy'].join('_') };
   assert.equal(billingConfig(live).live, true);

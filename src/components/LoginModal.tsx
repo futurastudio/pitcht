@@ -65,8 +65,8 @@ export default function LoginModal({ isOpen, onClose, onSignup, onLoginComplete 
     try {
       await sendPasswordReset(email);
       setResetSent(true);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to send reset email');
+    } catch {
+      setError('We could not process your request. Try again later or contact contact@pitcht.us for help.');
     } finally {
       setLoading(false);
     }
@@ -89,11 +89,11 @@ export default function LoginModal({ isOpen, onClose, onSignup, onLoginComplete 
       />
 
       {/* Modal */}
-      <div className="relative w-full max-w-md bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-8 animate-in fade-in zoom-in duration-200">
+      <div className="relative w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain bg-zinc-950/95 sm:bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-5 sm:p-8 animate-in fade-in zoom-in duration-200">
         {/* Close button */}
         <button
           onClick={onClose}
-          className="absolute top-6 right-6 text-white/50 hover:text-white transition-colors"
+          className="absolute top-5 right-5 sm:top-6 sm:right-6 text-white/70 hover:text-white transition-colors"
         >
           <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -106,8 +106,8 @@ export default function LoginModal({ isOpen, onClose, onSignup, onLoginComplete 
             <h2 className="text-2xl font-bold text-white mb-2">Reset your password</h2>
             <p className="text-white/60 text-sm mb-6">
               {resetSent
-                ? `We sent a reset link to ${email}. Check your inbox (and spam folder).`
-                : "Enter the email you signed up with and we'll send you a link to reset your password."}
+                ? `If this account is eligible, look for a reset link in your inbox or spam folder. If it does not arrive, email contact@pitcht.us.`
+                : "Enter your account email to request a password reset link."}
             </p>
 
             {error && (
