@@ -37,10 +37,11 @@ test('heartbeat rejects skipped, stale, malformed or unrelated jobs', () => {
   }
 });
 
-test('manual workflow has no production schedule, digest, pooled password, public artifacts or ignored failures', () => {
+test('only uptime checks may be scheduled, with no messaging, pooled secrets, public artifacts or ignored failures', () => {
   const audit = readFileSync('.github/workflows/audit.yml', 'utf8');
   const health = readFileSync('.github/workflows/health.yml', 'utf8');
-  assert.doesNotMatch(audit + health, /schedule:|repository_dispatch:|upload-artifact|continue-on-error|RESEND_|AUDIT_TEST_ACCOUNT_PASSWORD|\$\$\{\{/);
+  assert.doesNotMatch(audit, /schedule:|cron:/);
+  assert.doesNotMatch(audit + health, /repository_dispatch:|upload-artifact|continue-on-error|RESEND_|AUDIT_TEST_ACCOUNT_PASSWORD|\$\$\{\{/);
   assert.match(audit, /vars.PITCHT_AUDIT_ENABLED == 'true' && inputs.confirm/);
   assert.doesNotMatch(health, /SUPABASE_|ANTHROPIC_|secrets\./);
 });
