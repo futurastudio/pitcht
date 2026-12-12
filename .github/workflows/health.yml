@@ -1,0 +1,36 @@
+name: Pitcht health
+
+# Only public GETs run on the timer. No stored secrets, metered tests or messaging.
+# Public GitHub schedules stop after 60 inactive days. Check --schedule-heartbeat
+# from an independent runner to detect missing runs even when Actions is disabled.
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+    inputs:
+      check_heartbeat:
+        description: Require a successful full interview within the last 26 hours
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  health:
+    if: github.repository == 'futurastudio/pitcht' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check the interview page, pricing and four service signals
+        run: node scripts/audit-health.ts
+      - name: Check the last successful interview
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.check_heartbeat
+        run: node scripts/audit-health.ts --heartbeat
