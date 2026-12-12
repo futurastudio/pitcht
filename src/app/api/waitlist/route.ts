@@ -1,24 +1,15 @@
-/**
- * API Route: Waitlist / Mobile Lead Capture
- * POST /api/waitlist
- *
- * Called when a mobile visitor taps "Download" on the landing page.
- * 1. Saves their email to the `waitlist` table in Supabase
- * 2. Sends them a welcome email via Resend with download links
- */
+/** Legacy waitlist intake and browser signup invitation. */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { TRIAL_SESSION_LIMIT } from '@/utils/practiceLimits';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!
 );
 
-const SITE_URL = 'https://pitcht.us';
-const APP_URL = process.env.NEXT_PUBLIC_URL || 'https://app.pitcht.us';
-
-// CORS headers — allow requests from the Framer marketing site (pitcht.us)
+// CORS headers for the marketing site.
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': 'https://pitcht.us',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -61,7 +52,7 @@ export async function POST(request: NextRequest) {
     // Send email via Resend
     const resendApiKey = process.env.RESEND_API_KEY;
     if (resendApiKey) {
-      const emailHtml = buildEmailHtml({ email: normalized });
+      const emailHtml = buildEmailHtml();
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
@@ -71,7 +62,7 @@ export async function POST(request: NextRequest) {
         body: JSON.stringify({
           from: 'Pitcht <contact@pitcht.us>',
           to: normalized,
-          subject: 'Your Pitcht download link is here 🎤',
+          subject: 'Practice with Pitcht in your browser',
           html: emailHtml,
         }),
       });
@@ -92,14 +83,15 @@ export async function POST(request: NextRequest) {
   }
 }
 
-function buildEmailHtml({ email }: { email: string }): string {
+// Keep recipient data and environment settings out of the HTML and its links.
+function buildEmailHtml(): string {
   return `
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Your Pitcht download link</title>
+  <title>Practice with Pitcht in your browser</title>
 </head>
 <body style="margin:0;padding:0;background:#0a0908;font-family:'Inter',Arial,sans-serif;color:#ffffff;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background:#0a0908;padding:48px 24px;">
@@ -129,25 +121,23 @@ function buildEmailHtml({ email }: { email: string }): string {
 
           <!-- Headline -->
           <tr>
-            <td style="background:#17161 5;border-radius:16px;padding:40px 36px;">
+            <td style="background:#171615;border-radius:16px;padding:40px 36px;">
               <h1 style="margin:0 0 12px 0;font-size:28px;font-weight:700;line-height:1.2;color:#ffffff;letter-spacing:-0.5px;">
-                You're one download away from your best interview.
+                Practice your next interview out loud
               </h1>
               <p style="margin:0 0 32px 0;font-size:16px;line-height:1.6;color:rgba(255,255,255,0.65);">
-                Pitcht is your AI interview coach for Mac and Windows. It records your answers,
-                tracks eye contact in real time, and gives you honest — brutally useful — feedback
-                after every session. No fluff. No empty praise. Just real coaching.
+                Create a Pitcht account in your browser. Each account includes ${TRIAL_SESSION_LIMIT} free practice sessions in total. No credit card required.
               </p>
 
               <!-- CTA button -->
               <table cellpadding="0" cellspacing="0" style="margin-bottom:32px;">
                 <tr>
                   <td>
-                    <a href="${SITE_URL}"
+                    <a href="https://app.pitcht.us/?signup=true"
                        style="display:inline-block;padding:14px 28px;background:#ffffff;color:#0f0f0f;
                               font-size:15px;font-weight:600;text-decoration:none;border-radius:10px;
                               white-space:nowrap;">
-                      Get Pitcht — pitcht.us
+                      Create a free account
                     </a>
                   </td>
                 </tr>
@@ -155,7 +145,7 @@ function buildEmailHtml({ email }: { email: string }): string {
 
               <!-- Instruction -->
               <p style="margin:0 0 8px 0;font-size:15px;line-height:1.6;color:rgba(255,255,255,0.65);">
-                Open <a href="${SITE_URL}" style="color:#ffffff;font-weight:600;text-decoration:underline;">pitcht.us</a> on your Mac or Windows computer to download the app and get started — it only takes 60 seconds. No credit card. <a href="${APP_URL}/signup" style="color:#ffffff;font-weight:600;text-decoration:underline;">Create your free account</a> and start practicing today.
+                Already have an account? <a href="https://app.pitcht.us/" style="color:#ffffff;font-weight:600;text-decoration:underline;">Open Pitcht</a> and sign in.
               </p>
             </td>
           </tr>
@@ -166,29 +156,29 @@ function buildEmailHtml({ email }: { email: string }): string {
               <table width="100%" cellpadding="0" cellspacing="0">
                 <tr>
                   <td style="padding:16px;background:#171615;border-radius:10px;margin-bottom:8px;">
-                    <p style="margin:0;font-size:14px;color:rgba(255,255,255,0.5);">What you get with Pitcht</p>
+                    <p style="margin:0;font-size:14px;color:rgba(255,255,255,0.5);">How to practice</p>
                   </td>
                 </tr>
               </table>
               <table width="100%" cellpadding="0" cellspacing="12">
                 <tr>
                   <td style="padding:12px 0;border-bottom:1px solid rgba(255,255,255,0.08);font-size:14px;color:rgba(255,255,255,0.75);">
-                    → Role-specific questions generated from your actual job description
+                    → Paste a job or internship posting. AI uses it to write practice questions.
                   </td>
                 </tr>
                 <tr>
                   <td style="padding:12px 0;border-bottom:1px solid rgba(255,255,255,0.08);font-size:14px;color:rgba(255,255,255,0.75);">
-                    → Eye contact tracking, filler word counts, and pacing scores — automatically
+                    → Use your camera and microphone to record an answer. Pitcht saves the audio and video to your account.
                   </td>
                 </tr>
                 <tr>
                   <td style="padding:12px 0;border-bottom:1px solid rgba(255,255,255,0.08);font-size:14px;color:rgba(255,255,255,0.75);">
-                    → STAR-framework coaching: your words, structured for you
+                    → AI transcribes your audio and gives feedback on your answer and delivery.
                   </td>
                 </tr>
                 <tr>
                   <td style="padding:12px 0;font-size:14px;color:rgba(255,255,255,0.75);">
-                    → An AI agent that texts you insights and recaps from every session
+                    → Replay your answer in History and choose one thing to change next time.
                   </td>
                 </tr>
               </table>
@@ -199,7 +189,7 @@ function buildEmailHtml({ email }: { email: string }): string {
           <tr>
             <td style="padding-top:40px;text-align:center;">
               <p style="margin:0;font-size:12px;color:rgba(255,255,255,0.3);line-height:1.6;">
-                You're getting this because you requested the Pitcht download link.<br/>
+                This email address was submitted to the Pitcht waitlist. If you didn’t request this email, you can ignore it.<br/>
                 © ${new Date().getFullYear()} Pitcht. All rights reserved.
               </p>
             </td>

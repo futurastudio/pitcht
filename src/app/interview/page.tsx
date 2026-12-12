@@ -13,7 +13,7 @@ import { useInterview } from '@/context/InterviewContext';
 import { useAuth } from '@/context/AuthContext';
 import { useCameraStatus } from '@/context/CameraContext';
 import { supabase } from '@/services/supabase';
-import { analyzeVideoPath } from '@/services/emotionAnalyzer';
+import { analyzeVideoFile } from '@/services/emotionAnalyzer';
 import { calculatePresenceScore } from '@/services/videoAnalyzer';
 import { analyzeSpeech, SpeechMetrics } from '@/services/speechAnalyzer';
 import { completeSession } from '@/services/sessionManager';
@@ -441,29 +441,12 @@ export default function InterviewPage() {
                 return;
             }
 
-            // Optional Electron-only side effect: persist a local copy of
-            // the video file for offline playback. This is additive — the
-            // authoritative copy always goes to Supabase via addRecording.
-            let localVideoPath = '';
-            // @ts-expect-error -- window.electron injected by Electron preload script
-            if (typeof window !== 'undefined' && window.electron?.saveVideo) {
-                try {
-                    const buffer = await blob.arrayBuffer();
-                    // @ts-expect-error -- window.electron injected by Electron preload script
-                    const result = await window.electron.saveVideo(buffer);
-                    if (result?.success && result.filePath) {
-                        localVideoPath = result.filePath;
-                    }
-                } catch (err) {
-                    console.warn('Electron local save failed (non-fatal):', err);
-                }
-            }
-
+            // Older desktop clients expose a native save hook. Only persist the account copy.
             // Read emotion snapshot from the in-browser FaceTrackerService.
             // Works identically on web and Electron — no external service.
-            let emotionData: Awaited<ReturnType<typeof analyzeVideoPath>> = null;
+            let emotionData: Awaited<ReturnType<typeof analyzeVideoFile>> = null;
             try {
-                emotionData = await analyzeVideoPath(localVideoPath);
+                emotionData = await analyzeVideoFile(blob);
             } catch (error) {
                 console.error('Emotion read failed:', error);
             }
@@ -487,7 +470,6 @@ export default function InterviewPage() {
                 const recording = await addRecording({
                     questionId: currentQuestion.id,
                     questionText: currentQuestion.text,
-                    videoPath: localVideoPath,
                     timestamp: Date.now(),
                     transcript: undefined,
                     duration: recordingDuration,

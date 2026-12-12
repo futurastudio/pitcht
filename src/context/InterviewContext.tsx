@@ -10,8 +10,7 @@ import type { Question, SessionType } from '@/types/interview';
 export interface Recording {
     questionId: string;
     questionText: string;
-    videoPath: string; // Local file path (Electron mode)
-    videoUrl?: string; // Supabase storage path (web mode) - CRITICAL for analysis page playback
+    videoUrl?: string; // Private Supabase storage path for replay
     recordingId?: string; // Database recording ID - for saving analyses
     timestamp: number;
     transcript?: string; // Transcription from Whisper API
@@ -112,7 +111,6 @@ function AccountInterview({ children }: { children: ReactNode }) {
                     questionText: restoredQuestions.find(q => q.id === row.question_id)?.text || '',
                     recordingId: row.id,
                     videoUrl: row.video_url,
-                    videoPath: '',
                     timestamp: Date.parse(row.created_at),
                 })));
             } catch {

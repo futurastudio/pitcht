@@ -22,7 +22,6 @@ import type { GenerateFeedbackResponse } from '@/app/api/generate-feedback/route
 type DbRecordingRow = {
     id: string;
     question_id?: string | null;
-    video_path?: string | null;
     video_url?: string | null;
     created_at?: string | null;
     transcript?: string | null;
@@ -51,7 +50,6 @@ function dbRowToRecording(row: DbRecordingRow, question?: DbQuestionRow): Record
     return {
         questionId: row.question_id || question?.id || '',
         questionText: question?.question_text || '',
-        videoPath: row.video_path || '',
         videoUrl: row.video_url || undefined,
         recordingId: row.id,
         timestamp: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
@@ -257,50 +255,19 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
     useEffect(() => {
         let cancelled = false;
         const loadVideo = async () => {
-            if (!selectedRecording) {
-                setVideoSrc('');
-                return;
-            }
-
+            setVideoSrc('');
+            // Use only the signed account recording, including in older desktop clients.
+            const path = selectedRecording?.videoUrl;
+            if (!user || !path?.startsWith(`${user.id}/`)) return;
             try {
-                // Check if running in Electron mode
-                // @ts-expect-error -- window.electron is injected by Electron preload script
-                const isElectron = typeof window !== 'undefined' && window.electron && window.electron.readVideo;
-
-                if (isElectron && selectedRecording.videoPath) {
-                    // Electron mode: Load video from local filesystem
-                    // @ts-expect-error -- window.electron is injected by Electron preload script
-                    const result = await window.electron.readVideo(selectedRecording.videoPath);
-                    if (result.success) {
-                        if (!cancelled) setVideoSrc(result.data);
-                    } else {
-                        console.error('Failed to load video from Electron:', result.error);
-                    }
-                } else {
-                    // Web mode: Load video from Supabase Storage using signed URL
-                    if (selectedRecording.videoUrl) {
-                        // Ownership check: storage path must start with the current user's ID
-                        // Defense-in-depth — Supabase RLS also enforces this server-side
-                        if (user && !selectedRecording.videoUrl.startsWith(`${user.id}/`)) {
-                            console.error('Recording ownership check failed — refusing to generate signed URL');
-                            return;
-                        }
-
-                        // Import supabase client
-                        const { supabase } = await import('@/services/supabase');
-
-                        // Extract the storage path from the video URL
-                        // videoUrl format: "user-id/session-id/filename.webm"
-                        const { data, error } = await supabase.storage
-                            .from('recordings')
-                            .createSignedUrl(selectedRecording.videoUrl, 3600); // 1 hour expiry
-
-                        if (error) {
-                            console.error('Failed to load video from Supabase:', error);
-                        } else if (data) {
-                            if (!cancelled) setVideoSrc(data.signedUrl);
-                        }
-                    }
+                const { supabase } = await import('@/services/supabase');
+                const { data, error } = await supabase.storage
+                    .from('recordings')
+                    .createSignedUrl(path, 3600);
+                if (error) {
+                    console.error('Failed to load video from Supabase:', error);
+                } else if (!cancelled && data) {
+                    setVideoSrc(data.signedUrl);
                 }
             } catch (error) {
                 console.error('Error loading video:', error);
