@@ -76,3 +76,10 @@ electron/preload.js
 # VSCode
 /.vscode/
 .env*.local
+
+# Signing material stays in the release environment
+*.p12
+*.pfx
+*.p8
+*.key
+*.mobileprovision

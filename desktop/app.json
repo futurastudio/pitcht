@@ -1,0 +1,9 @@
+{
+  "name": "pitcht",
+  "productName": "Pitcht",
+  "description": "Interview practice with Pitcht",
+  "author": "Pitcht",
+  "version": "1.0.3",
+  "main": "main.js",
+  "private": true
+}
