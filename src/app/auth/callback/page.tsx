@@ -12,6 +12,7 @@
  * session is stored in localStorage and the user is properly signed in.
  */
 
+import { bindDraftToLogin, rememberDraft } from '@/utils/practiceDraft';
 import { Suspense, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/services/supabase';
@@ -29,6 +30,7 @@ function CallbackHandler() {
 
     // OAuth error from provider
     if (errorParam) {
+      rememberDraft();
       console.error('OAuth error:', errorParam, errorDescription);
       router.push(`/?error=auth_failed&reason=${encodeURIComponent(errorParam)}`);
       return;
@@ -43,9 +45,11 @@ function CallbackHandler() {
     // Exchange the PKCE code for a session, stored in localStorage
     supabase.auth.exchangeCodeForSession(code).then(({ data, error }) => {
       if (error) {
+        rememberDraft();
         console.error('OAuth code exchange error:', error.message);
         router.push('/?error=auth_failed');
       } else {
+        if (data.user) bindDraftToLogin(data.user.id);
         // AuthContext sends the verified signup notification for both providers.
         if (data.user && Date.now() - Date.parse(data.user.created_at) < 300_000) {
           trackEvent(AnalyticsEvents.SIGNUP_COMPLETED, { method: 'google' });

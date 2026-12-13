@@ -26,14 +26,14 @@ export default function ProgressMetrics({ recordings }: ProgressMetricsProps) {
           <BarChart3 className="w-8 h-8 mx-auto mb-2 text-white/50" strokeWidth={1.5} />
           <h3 className="text-white/70 text-sm font-medium">Track Your Progress</h3>
           <p className="text-white/50 text-xs mt-1">
-            Complete more sessions to see your improvement over time
+            Record a second answer to see your improvement over time
           </p>
         </div>
       </div>
     );
   }
 
-  // Cap at last 10 sessions, consistent with original logic
+  // Cap at last 10 answers, consistent with original logic
   const recentRecordings = recordings.slice(-10);
 
   // Calculate average + first-half vs second-half trend for any metric
@@ -165,7 +165,7 @@ export default function ProgressMetrics({ recordings }: ProgressMetricsProps) {
     <div className="mb-8">
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-xl font-bold text-white">Your Focus Area</h2>
-        <span className="text-white/40 text-xs">Last {recentRecordings.length} sessions</span>
+        <span className="text-white/40 text-xs">Last {recentRecordings.length} answers</span>
       </div>
 
       <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6">
@@ -177,7 +177,7 @@ export default function ProgressMetrics({ recordings }: ProgressMetricsProps) {
           </p>
           <p className="text-xs text-white/50 leading-relaxed">
             {allGood
-              ? 'All areas averaging 70+ across your recent sessions. Keep the momentum.'
+              ? 'All areas averaging 70+ across your recent answers. Keep the momentum.'
               : `${weakest.metric.avg}/100 avg · ${weakest.tip(weakest.metric.avg)}`
             }
           </p>

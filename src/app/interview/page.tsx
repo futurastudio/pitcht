@@ -12,7 +12,6 @@ import VideoFeed from '@/components/VideoFeed';
 import { useInterview } from '@/context/InterviewContext';
 import { useAuth } from '@/context/AuthContext';
 import { useCameraStatus } from '@/context/CameraContext';
-import { supabase } from '@/services/supabase';
 import { analyzeVideoFile } from '@/services/emotionAnalyzer';
 import { calculatePresenceScore } from '@/services/videoAnalyzer';
 import { analyzeSpeech, SpeechMetrics } from '@/services/speechAnalyzer';
@@ -49,8 +48,6 @@ export default function InterviewPage() {
         if (recovery) return () => URL.revokeObjectURL(recovery.url);
     }, [recovery]);
 
-    // Mirror recordings.length into a ref so it's readable synchronously
-    // inside the sendBeacon callback (which fires during page unload).
     const recordingsCountRef = useRef(0);
     useEffect(() => {
         recordingsCountRef.current = recordings.length;
@@ -67,20 +64,13 @@ export default function InterviewPage() {
     const pendingTranscriptionsRef = useRef(0);
     const pendingDbUpdatesRef = useRef<Promise<void>[]>([]);
 
-    // Keep the Supabase access token available synchronously for the sendBeacon
-    // callback — beacon fires during page unload where we cannot await async calls.
-    const accessTokenRef = useRef<string | null>(null);
-
+    const initialized = useRef<string | null>(null);
     useEffect(() => {
-        // Populate on mount then stay current via onAuthStateChange.
-        supabase.auth.getSession().then(({ data: { session } }) => {
-            accessTokenRef.current = session?.access_token ?? null;
-        });
-        const { data: { subscription: tokenSub } } = supabase.auth.onAuthStateChange(
-            (_event, session) => { accessTokenRef.current = session?.access_token ?? null; }
-        );
-        return () => tokenSub.unsubscribe();
-    }, []);
+        if (!sessionId || restoring || initialized.current === sessionId || !questions.length) return;
+        initialized.current = sessionId;
+        const next = questions.findIndex(q => !recordings.some(r => r.questionId === q.id));
+        setCurrentQuestionIndex(next < 0 ? questions.length - 1 : next);
+    }, [restoring, sessionId, questions, recordings]);
 
     useEffect(() => {
         // Wait for auth to resolve before checking
@@ -104,10 +94,7 @@ export default function InterviewPage() {
         return () => clearInterval(sessionTimer);
     }, []);
 
-    // beforeunload guard: warn the user if they try to close the tab while
-    // any transcription → DB update is still in-flight. Prevents the
-    // exact silent-data-loss pattern Fabiana hit (clicked through fast,
-    // closed tab before transcripts were saved → analysis page empty).
+    // Warn before closing a tab with unsaved media or processing in flight.
     useEffect(() => {
         const handler = (e: BeforeUnloadEvent) => {
             if (busyRef.current || pendingTranscriptionsRef.current > 0) {
@@ -122,50 +109,6 @@ export default function InterviewPage() {
         window.addEventListener('beforeunload', handler);
         return () => window.removeEventListener('beforeunload', handler);
     }, []);
-
-    // Mark session as completed when user closes/leaves the tab mid-session
-    useEffect(() => {
-        if (!sessionId) return;
-
-        const sendCompletionBeacon = () => {
-            if (!sessionId) return;
-            // Guard: only mark as completed if the user actually recorded at least one answer.
-            // If they never granted camera permission or skipped everything, the session
-            // stays in_progress and does NOT consume their free trial.
-            if (busyRef.current || recordingsCountRef.current === 0) return;
-            // Use sendBeacon for reliable delivery during page unload.
-            // sendBeacon cannot set headers, so auth token is passed in the body.
-            // accessTokenRef is kept current by the onAuthStateChange effect above.
-            const payload = JSON.stringify({ sessionId, token: accessTokenRef.current });
-            navigator.sendBeacon('/api/complete-session', new Blob([payload], { type: 'application/json' }));
-        };
-
-        // visibilitychange is more reliable than beforeunload on mobile/modern browsers
-        const handleVisibilityChange = () => {
-            if (document.visibilityState === 'hidden') {
-                sendCompletionBeacon();
-            }
-        };
-
-        const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-            if (recordingsCountRef.current === 0) {
-                // Nudge the user with the browser's native "Leave site?" dialog.
-                // Modern browsers show a generic message regardless of returnValue text.
-                e.preventDefault();
-                e.returnValue = ''; // Required for Chrome/Edge to show the dialog
-            } else {
-                sendCompletionBeacon();
-            }
-        };
-
-        document.addEventListener('visibilitychange', handleVisibilityChange);
-        window.addEventListener('beforeunload', handleBeforeUnload);
-
-        return () => {
-            document.removeEventListener('visibilitychange', handleVisibilityChange);
-            window.removeEventListener('beforeunload', handleBeforeUnload);
-        };
-    }, [sessionId]);
 
     // ── Browser back-button interception ────────────────────────────────────
     // Push a sentinel history entry on mount so the first browser-back press
@@ -423,7 +366,36 @@ export default function InterviewPage() {
         }
     };
 
-    const stopAndSave = async () => {
+    const finishingRef = useRef(false);
+    const finish = async (lastQuestionId?: string) => {
+        if (!sessionId || finishingRef.current) return;
+        finishingRef.current = true;
+        setSaving(true);
+        try {
+            if (pendingTranscriptionsRef.current) {
+                toast.info('Finishing your saved answers…');
+                await Promise.race([
+                    Promise.allSettled([...pendingDbUpdatesRef.current]),
+                    new Promise<void>(resolve => setTimeout(resolve, 30000)),
+                ]);
+            }
+            await completeSession(sessionId);
+            const answered = new Set(recordings.map(r => r.questionId));
+            if (lastQuestionId) answered.add(lastQuestionId);
+            trackEvent(AnalyticsEvents.SESSION_COMPLETED, {
+                questions_answered: answered.size, mode: questions.length === 1 ? 'single' : 'mock',
+            });
+            router.push('/analysis?sessionId=' + sessionId);
+        } catch (error) {
+            Sentry.captureException(error, { tags: { area: 'interview', subsystem: 'complete-session' } });
+            toast.error('Your answers are saved. Please try Finish again to complete this session.');
+        } finally {
+            finishingRef.current = false;
+            setSaving(false);
+        }
+    };
+
+    const stopAndSave = async (interrupted = false) => {
         if (savingRef.current) return;
         savingRef.current = true;
         setSaving(true);
@@ -525,7 +497,7 @@ export default function InterviewPage() {
                                 ...speechMetrics,
                             });
 
-                            generateAIFeedback(
+                            await generateAIFeedback(
                                 recordingIdForPipeline,
                                 currentQuestion.text,
                                 transcript,
@@ -585,41 +557,15 @@ export default function InterviewPage() {
             }
             captured = undefined;
 
-            // Auto-advance or finish the session
+            trackEvent('answer_saved', { mode: questions.length === 1 ? 'single' : 'mock' });
+            if (interrupted) {
+                toast.info('Recording stopped when you left the tab. Your answer is saved.');
+                return;
+            }
             if (currentQuestionIndex < questions.length - 1) {
                 setCurrentQuestionIndex(prev => prev + 1);
             } else {
-                // Final question: drain any in-flight transcription → DB
-                // update pipelines before navigating, so /analysis sees
-                // fully-hydrated rows. Bounded by a 30s timeout so we
-                // never trap the user on this page if Whisper is slow.
-                const pending = [...pendingDbUpdatesRef.current];
-                if (pending.length > 0 && pendingTranscriptionsRef.current > 0) {
-                    toast.info('Saving your answers…', {
-                        description: 'Finishing up the last few transcripts before showing your analysis.',
-                        duration: 4000,
-                    });
-                    await Promise.race([
-                        Promise.allSettled(pending),
-                        new Promise<void>((resolve) => setTimeout(resolve, 30000)),
-                    ]);
-                }
-
-                if (sessionId) {
-                    try {
-                        await completeSession(sessionId);
-                    } catch (error) {
-                        console.error('Failed to complete session:', error);
-                        Sentry.captureException(error, {
-                            tags: { area: 'interview', subsystem: 'complete-session' },
-                            extra: { sessionId },
-                        });
-                    }
-                }
-                // Pass sessionId so /analysis can hydrate from the DB
-                // instead of relying on volatile React context.
-                const target = sessionId ? `/analysis?sessionId=${sessionId}` : '/analysis';
-                router.push(target);
+                await finish(currentQuestion.id);
             }
         } catch (error) {
             Sentry.captureException(error, { tags: { area: 'interview', subsystem: 'capture' } });
@@ -634,6 +580,17 @@ export default function InterviewPage() {
         }
     };
 
+    // A background tab must never start capture or consume a session.
+    useEffect(() => {
+        const onHidden = () => {
+            if (!document.hidden) return;
+            setCountdown(null);
+            if (isRecording) void stopAndSave(true);
+        };
+        document.addEventListener('visibilitychange', onHidden);
+        return () => document.removeEventListener('visibilitychange', onHidden);
+    });
+
     const handleToggleRecording = () => {
         if (isRecording) void stopAndSave();
         else if (!busy && sessionId && cameraStatus === 'ready') setCountdown(3);
@@ -642,6 +599,7 @@ export default function InterviewPage() {
     useEffect(() => {
         if (countdown === null) return;
         const timer = setTimeout(() => {
+            if (document.hidden) { setCountdown(null); return; }
             if (countdown > 1) {
                 setCountdown(countdown - 1);
                 return;
@@ -693,22 +651,7 @@ export default function InterviewPage() {
                 }
                 return;
             }
-            // Mark session as completed before navigating
-            if (sessionId) {
-                try {
-                    await completeSession(sessionId);
-                    trackEvent(AnalyticsEvents.SESSION_COMPLETED, { session_id: sessionId, questions_answered: currentQuestionIndex + 1 });
-                } catch (error) {
-                    console.error('Failed to complete session:', error);
-                    Sentry.captureException(error, {
-                        tags: { area: 'interview', subsystem: 'complete-session', path: 'skip-to-end' },
-                        extra: { sessionId },
-                    });
-                    // Don't block navigation on error
-                }
-            }
-            const target = sessionId ? `/analysis?sessionId=${sessionId}` : '/analysis';
-            router.push(target);
+            await finish();
         }
     };
 
@@ -868,8 +811,14 @@ export default function InterviewPage() {
                     </span>
                 </div>
 
+                {recordings.length > 0 && !busy && (
+                    <button onClick={() => void finish()} className="pointer-events-auto rounded-full bg-white px-3 py-2 text-sm font-semibold text-black">
+                        Finish ({recordings.length})
+                    </button>
+                )}
                 {/* Filters / Context Button */}
                 <button
+                    aria-label="Add coaching context"
                     onClick={() => setIsContextModalOpen(true)}
                     className="pointer-events-auto flex items-center justify-center w-10 h-10 rounded-full bg-white/10 backdrop-blur-xl border border-white/20 text-white hover:bg-white/20 transition-all"
                 >

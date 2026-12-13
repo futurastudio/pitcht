@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import * as Sentry from '@sentry/nextjs';
+import { trackEvent, AnalyticsEvents } from '@/utils/analytics';
 import { useAuth } from '@/context/AuthContext';
 import { createSession, getSessionDetails, saveRecording as saveRecordingToSupabase } from '@/services/sessionManager';
 import type { User } from '@supabase/supabase-js';
@@ -88,8 +89,9 @@ function AccountInterview({ children }: { children: ReactNode }) {
                     localStorage.removeItem(key);
                 }
                 const raw = sessionStorage.getItem(resumeKey);
-                if (!raw) return;
-                const pointer = JSON.parse(raw);
+                const requested = new URLSearchParams(window.location.search).get('resume');
+                if (requested && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requested)) return;
+                const pointer = requested ? { owner: ownerId, session: requested } : raw ? JSON.parse(raw) : null;
                 if (!ownerId || pointer?.owner !== ownerId || typeof pointer?.session !== 'string') {
                     sessionStorage.removeItem(resumeKey);
                     return;
@@ -103,14 +105,19 @@ function AccountInterview({ children }: { children: ReactNode }) {
                     .sort((a, b) => a.position - b.position)
                     .map(q => ({ id: q.id, text: q.question_text, type: q.question_type, difficulty: q.difficulty }));
                 setSessionId(session.id);
+                trackEvent('practice_resumed', { mode: restoredQuestions.length === 1 ? 'single' : 'mock' });
                 setSessionType(session.session_type);
                 setSessionContext(session.context || '');
                 setQuestions(restoredQuestions);
-                setRecordings(session.recordings.map((row: { id: string; question_id: string; created_at: string; video_url: string }) => ({
+                setRecordings(session.recordings.map((row: { id: string; question_id: string; created_at: string; video_url: string; transcript?: string; duration?: number; words_per_minute?: number; filler_word_count?: number }) => ({
                     questionId: row.question_id,
                     questionText: restoredQuestions.find(q => q.id === row.question_id)?.text || '',
                     recordingId: row.id,
                     videoUrl: row.video_url,
+                    transcript: row.transcript ?? undefined,
+                    duration: row.duration ?? undefined,
+                    wordsPerMinute: row.words_per_minute ?? undefined,
+                    fillerWordCount: row.filler_word_count ?? undefined,
                     timestamp: Date.parse(row.created_at),
                 })));
             } catch {
@@ -148,7 +155,13 @@ function AccountInterview({ children }: { children: ReactNode }) {
                         sessionContext || '',
                         questions
                     );
-                    if (generation.current === version) setSessionId(newSessionId);
+                    if (generation.current === version) {
+                        setSessionId(newSessionId);
+                        trackEvent(AnalyticsEvents.SESSION_STARTED, {
+                            session_type: sessionType, has_context: Boolean(sessionContext),
+                            mode: questions.length === 1 ? 'single' : 'mock',
+                        });
+                    }
                 } catch (error) {
                     if (generation.current !== version) return;
                     console.error('Failed to create Supabase session:', error);

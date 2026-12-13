@@ -1,6 +1,7 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
+import { trackEvent, AnalyticsEvents } from '@/utils/analytics';
 import { useRouter } from 'next/navigation';
 import { Sparkles, CreditCard, Lock } from 'lucide-react';
 
@@ -12,6 +13,12 @@ interface PaywallModalProps {
 
 export default function PaywallModal({ isOpen, onClose, reason }: PaywallModalProps) {
   const router = useRouter();
+
+  const shown = useRef(false);
+  useEffect(() => {
+    if (isOpen && !shown.current) trackEvent(AnalyticsEvents.PAYWALL_SHOWN, { reason: 'session_limit' });
+    shown.current = isOpen;
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -43,25 +50,14 @@ export default function PaywallModal({ isOpen, onClose, reason }: PaywallModalPr
               <span className="text-4xl font-bold text-white">$14.99</span>
               <span className="text-lg text-white/60 ml-1">/month</span>
             </div>
-            <div className="text-white/50 text-sm mb-4">or $12.42/month billed annually — 2 months free</div>
+            <div className="text-white/50 text-sm mb-4">or $149 billed annually ($12.42/month)</div>
 
             {/* Features */}
             <ul className="text-left space-y-2.5 text-white/80">
               <li className="flex items-center gap-2">
                 <span className="text-green-400">✓</span> <strong>Unlimited</strong> practice sessions
               </li>
-              <li className="flex items-center gap-2">
-                <span className="text-green-400">✓</span> Full session history with video playback
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="text-green-400">✓</span> Progress trends across all sessions
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="text-green-400">✓</span> Eye contact & speech metrics every session
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="text-green-400">✓</span> AI coaching tailored to your job description
-              </li>
+              <li className="text-sm text-white/70">You keep access to your saved answers and feedback on Free.</li>
             </ul>
           </div>
 

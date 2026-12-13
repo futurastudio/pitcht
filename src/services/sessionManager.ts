@@ -237,7 +237,7 @@ export async function saveAnalysis(
  * @param sessionId - Session ID
  */
 export async function completeSession(sessionId: string): Promise<void> {
-  // Only complete sessions with a real recording, just like the unload beacon.
+  // Only complete sessions with a real recording.
   const { data: recorded, error: lookupError } = await supabase
     .from('recordings')
     .select('id')
@@ -248,21 +248,20 @@ export async function completeSession(sessionId: string): Promise<void> {
     throw new Error('Could not verify a saved recording for this session.');
   }
 
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('sessions')
-    .update({
-      status: 'completed',
-      completed_at: new Date().toISOString(),
-    })
+    .update({ status: 'completed', completed_at: new Date().toISOString() })
     .eq('id', sessionId)
-    .eq('status', 'in_progress');
-
-  if (error) {
-    console.error('Session completion error:', error);
-    throw new Error(`Failed to complete session: ${error.message}`);
+    .eq('status', 'in_progress')
+    .select('id')
+    .maybeSingle();
+  if (error) throw new Error('Could not save session completion.');
+  if (!data) {
+    // A retry after a dropped response can already be complete.
+    const { data: existing, error: readError } = await supabase.from('sessions')
+      .select('status').eq('id', sessionId).single();
+    if (readError || existing?.status !== 'completed') throw new Error('Cannot confirm completion.');
   }
-
-  console.log(`✅ Session marked as completed`);
 }
 
 /**

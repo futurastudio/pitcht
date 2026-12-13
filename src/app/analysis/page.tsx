@@ -850,7 +850,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                                         const presenceScore = selectedRecording.presenceScore || 0;
                                         const dominantEmotion = selectedRecording.dominantEmotion || null;
 
-                                        const hasVideoMetrics = eyeContact > 0 || gazeStability > 0 || presenceScore > 0 || dominantEmotion;
+                                        const hasVideoMetrics = selectedRecording.eyeContactPercentage != null || selectedRecording.gazeStability != null || selectedRecording.presenceScore != null || dominantEmotion;
 
                                         return (
                                             <>
@@ -865,7 +865,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                                                     <div>
                                                         <div className="flex justify-between text-xs mb-1 text-white/60">
                                                             <span>Clarity</span>
-                                                            <span>{clarityScore}%</span>
+                                                            <span>{selectedRecording.clarityScore == null ? '—' : clarityScore + '%'}</span>
                                                         </div>
                                                         <div className="h-2 bg-white/10 rounded-full overflow-hidden">
                                                             <div
@@ -879,7 +879,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                                                     <div>
                                                         <div className="flex justify-between text-xs mb-1 text-white/60">
                                                             <span>Pacing</span>
-                                                            <span>{pacingScore}%</span>
+                                                            <span>{selectedRecording.pacingScore == null ? '—' : pacingScore + '%'}</span>
                                                         </div>
                                                         <div className="h-2 bg-white/10 rounded-full overflow-hidden">
                                                             <div
@@ -903,7 +903,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                                                             <div>
                                                                 <div className="flex justify-between text-xs mb-1 text-white/60">
                                                                     <span>Eye Contact</span>
-                                                                    <span>{eyeContact}%</span>
+                                                                    <span>{selectedRecording.eyeContactPercentage == null ? '—' : eyeContact + '%'}</span>
                                                                 </div>
                                                                 <div className="h-2 bg-white/10 rounded-full overflow-hidden">
                                                                     <div
@@ -917,7 +917,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                                                             <div>
                                                                 <div className="flex justify-between text-xs mb-1 text-white/60">
                                                                     <span>Gaze Stability</span>
-                                                                    <span>{gazeStability}%</span>
+                                                                    <span>{selectedRecording.gazeStability == null ? '—' : gazeStability + '%'}</span>
                                                                 </div>
                                                                 <div className="h-2 bg-white/10 rounded-full overflow-hidden">
                                                                     <div
@@ -931,7 +931,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                                                             <div>
                                                                 <div className="flex justify-between text-xs mb-1 text-white/60">
                                                                     <span>Overall Presence</span>
-                                                                    <span>{presenceScore}%</span>
+                                                                    <span>{selectedRecording.presenceScore == null ? '—' : presenceScore + '%'}</span>
                                                                 </div>
                                                                 <div className="h-2 bg-white/10 rounded-full overflow-hidden">
                                                                     <div
@@ -957,13 +957,13 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                                                 <div className="grid grid-cols-2 gap-4 pt-2">
                                                     <div className="bg-white/5 rounded-xl p-3">
                                                         <div className="text-[10px] text-white/50 uppercase tracking-wider mb-1">Words/Min</div>
-                                                        <div className={`text-2xl font-bold ${wpm >= 120 && wpm <= 150 ? 'text-green-400' : wpm >= 100 && wpm <= 170 ? 'text-yellow-400' : wpm > 0 ? 'text-red-400' : 'text-white'}`}>{wpm}</div>
+                                                        <div className={`text-2xl font-bold ${wpm >= 120 && wpm <= 150 ? 'text-green-400' : wpm >= 100 && wpm <= 170 ? 'text-yellow-400' : wpm > 0 ? 'text-red-400' : 'text-white'}`}>{selectedRecording.wordsPerMinute ?? '—'}</div>
                                                         <div className="text-[10px] text-white/30 mt-0.5">ideal: 120–150</div>
                                                     </div>
                                                     <div className="bg-white/5 rounded-xl p-3">
                                                         <div className="text-[10px] text-white/50 uppercase tracking-wider mb-1">Filler Words</div>
-                                                        <div className="text-2xl font-bold text-yellow-300">{fillerCount}</div>
-                                                        {selectedRecording.duration && selectedRecording.duration > 0 ? (
+                                                        <div className="text-2xl font-bold text-yellow-300">{selectedRecording.fillerWordCount ?? '—'}</div>
+                                                        {selectedRecording.fillerWordCount != null && selectedRecording.duration && selectedRecording.duration > 0 ? (
                                                             <div className="text-[10px] text-white/30 mt-0.5">
                                                                 {(fillerCount / selectedRecording.duration * 60).toFixed(1)}/min
                                                             </div>

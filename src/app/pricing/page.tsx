@@ -202,13 +202,6 @@ export default function PricingPage() {
 
           {/* Pro — with monthly/annual toggle */}
           <div className="bg-white/10 backdrop-blur-xl border border-white/20 rounded-3xl p-8 relative shadow-2xl">
-            {/* Popular Badge */}
-            <div className="absolute -top-4 left-1/2 transform -translate-x-1/2">
-              <span className="bg-white text-black px-3.5 py-1 rounded-full text-xs font-bold shadow-xl tracking-wide uppercase">
-                Most Popular
-              </span>
-            </div>
-
             <div className="text-center mb-6">
               <h3 className="text-2xl font-bold text-white mb-4">Pro</h3>
 

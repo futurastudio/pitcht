@@ -5,6 +5,7 @@ import { Briefcase, GraduationCap, Mic, Lock } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import SessionSetupModal from '@/components/SessionSetupModal';
 import PaywallModal from '@/components/PaywallModal';
+import { takeDraft, type PracticeDraft } from '@/utils/practiceDraft';
 import Header from '@/components/Header';
 
 const SESSION_TYPES = [
@@ -25,7 +26,7 @@ const SESSION_TYPES = [
   {
     id: 'presentation',
     title: 'Presentation',
-    description: 'Practice your pitch, case study, or presentation. AI measures your pace, confidence, and audience engagement.',
+    description: 'Practice your pitch, case study, or presentation. Get coaching on structure, pacing and your closing message.',
     Icon: Mic,
     color: 'from-purple-500 to-pink-400',
   },
@@ -52,9 +53,18 @@ export default function Dashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Onboarding is now mounted globally in the root layout via
-  // <GlobalOnboarding />, so it fires on whichever route a new signup lands on
-  // (including /interview, which is the most common path). No trigger needed here.
+  const [draft, setDraft] = useState<PracticeDraft>();
+  useEffect(() => {
+    if (!user) return;
+    const saved = takeDraft(user.id);
+    const session = SESSION_TYPES.find(item => item.id === saved?.type);
+    if (!session || !saved) return;
+    void Promise.resolve().then(() => {
+      setSelectedSession({ id: session.id, title: session.title });
+      setDraft(saved);
+      setIsModalOpen(true);
+    });
+  }, [user]);
 
   const isExhaustedFreeUser = user && !subscriptionStatus.isPremium && !subscriptionStatus.isTrialing && !subscriptionStatus.canStartSession;
 
@@ -65,6 +75,7 @@ export default function Dashboard() {
       setShowPaywall(true);
       return;
     }
+    setDraft(undefined);
     setSelectedSession({ id: session.id, title: session.title });
     setIsModalOpen(true);
   };
@@ -149,12 +160,13 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <SessionSetupModal
+      {isModalOpen && <SessionSetupModal
+        draft={draft}
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         sessionType={selectedSession?.id || ''}
         sessionTitle={selectedSession?.title || ''}
-      />
+      />}
 
       <PaywallModal
         isOpen={showPaywall}

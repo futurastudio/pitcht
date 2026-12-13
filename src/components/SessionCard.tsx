@@ -107,7 +107,7 @@ export default function SessionCard({ session, onDelete }: SessionCardProps) {
         <div className="flex flex-wrap items-center gap-4 mb-4 text-xs text-white/50">
           <span className="flex items-center gap-1.5">
             <HelpCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
-            <span>{questionCount} questions</span>
+            <span>{questionCount} {questionCount === 1 ? 'question' : 'questions'}</span>
           </span>
           <span className="flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -120,7 +120,10 @@ export default function SessionCard({ session, onDelete }: SessionCardProps) {
         </div>
 
         {/* Actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {session.status === 'in_progress' && questionCount > 0 && (
+            <a href={'/interview?resume=' + encodeURIComponent(session.id)} className="rounded-full bg-white px-4 py-2 text-sm font-semibold text-black">Resume</a>
+          )}
           <Link
             href={`/session/${session.id}`}
             className="flex-1 bg-white/10 hover:bg-white/20 active:bg-white/30 border border-white/20 rounded-full px-4 py-2 text-sm font-medium text-white transition-all text-center"

@@ -413,7 +413,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                     <div>
                       <div className="flex justify-between text-xs mb-1 text-white/60">
                         <span>Clarity</span>
-                        <span>{selectedRecording.clarity_score || 0}%</span>
+                        <span>{selectedRecording.clarity_score == null ? '—' : selectedRecording.clarity_score + '%'}</span>
                       </div>
                       <div className="h-2 bg-white/10 rounded-full overflow-hidden">
                         <div
@@ -427,7 +427,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                     <div>
                       <div className="flex justify-between text-xs mb-1 text-white/60">
                         <span>Pacing</span>
-                        <span>{selectedRecording.pacing_score || 0}%</span>
+                        <span>{selectedRecording.pacing_score == null ? '—' : selectedRecording.pacing_score + '%'}</span>
                       </div>
                       <div className="h-2 bg-white/10 rounded-full overflow-hidden">
                         <div
@@ -488,13 +488,13 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                         (selectedRecording.words_per_minute || 0) >= 120 && (selectedRecording.words_per_minute || 0) <= 150 ? 'text-green-400' :
                         (selectedRecording.words_per_minute || 0) >= 100 && (selectedRecording.words_per_minute || 0) <= 170 ? 'text-yellow-400' :
                         (selectedRecording.words_per_minute || 0) > 0 ? 'text-red-400' : 'text-white'
-                      }`}>{selectedRecording.words_per_minute || 0}</div>
+                      }`}>{selectedRecording.words_per_minute ?? '—'}</div>
                       <div className="text-[10px] text-white/30 mt-0.5">ideal: 120–150</div>
                     </div>
                     <div className="bg-white/5 rounded-xl p-3">
                       <div className="text-[10px] text-white/50 uppercase tracking-wider mb-1">Filler Words</div>
-                      <div className="text-2xl font-bold text-yellow-300">{selectedRecording.filler_word_count || 0}</div>
-                      {selectedRecording.duration && selectedRecording.duration > 0 ? (
+                      <div className="text-2xl font-bold text-yellow-300">{selectedRecording.filler_word_count ?? '—'}</div>
+                      {selectedRecording.filler_word_count != null && selectedRecording.duration && selectedRecording.duration > 0 ? (
                         <div className="text-[10px] text-white/30 mt-0.5">
                           {((selectedRecording.filler_word_count || 0) / selectedRecording.duration * 60).toFixed(1)}/min
                         </div>
