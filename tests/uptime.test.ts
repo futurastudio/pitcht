@@ -12,6 +12,7 @@ const health = () => ({
   checks: Object.fromEntries(['database', 'storage', 'anthropic', 'openai'].map((key) => [key, { status: 'pass' }])),
 });
 const success = (url: string) => {
+  if (url === 'https://pitcht.us/') return new Response('<h1>Pitcht interview practice</h1><a href="https://app.pitcht.us">Start</a>', { headers: { 'Content-Type': 'text/html' } });
   const path = new URL(url).pathname;
   if (path === '/' || path === '/pricing') {
     return new Response(html[path], { headers: { 'Content-Type': 'text/html; charset=UTF-8' } });
@@ -23,7 +24,7 @@ const noDelay = async () => {};
 
 test('the scheduled job has no secrets, write permissions, email or paid flow', () => {
   const workflow = readFileSync('.github/workflows/health.yml', 'utf8');
-  assert.match(workflow, /cron: '7,37 \* \* \* \*'/);
+  assert.match(workflow, /cron: '11,26,41,56 \* \* \* \*'/);
   assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
   assert.match(workflow, /github\.event_name == 'workflow_dispatch' && inputs\.check_heartbeat/);
   assert.match(workflow, /run: node scripts\/audit-health\.ts\n/);
@@ -44,7 +45,7 @@ test('one healthy round needs only public GETs without credentials or redirects'
   };
   assert.deepEqual(await checkUptime('public', request, neverWait), []);
   assert.deepEqual(seen.sort(), [
-    'https://app.pitcht.us/', 'https://app.pitcht.us/api/health', 'https://app.pitcht.us/pricing',
+    'https://app.pitcht.us/', 'https://app.pitcht.us/api/health', 'https://app.pitcht.us/pricing', 'https://pitcht.us/',
   ]);
 });
 
@@ -85,8 +86,8 @@ test('a persistent failure reports each affected page and failed component witho
       checks: { ...body.checks, database: { status: 'fail', message: 'private' }, storage: { status: 'warn' } },
     }, { status: 503 });
   }, noDelay);
-  assert.equal(calls, 9);
-  assert.equal(errors.length, 3);
+  assert.equal(calls, 12);
+  assert.equal(errors.length, 4);
   assert.match(errors.join(' '), /503.*database, storage/);
   assert.match(errors.join(' '), /pricing returned HTTP 502/);
   assert.doesNotMatch(errors.join(' '), /private/);
@@ -97,7 +98,7 @@ test('health and page checks reject wrong response types', async () => {
     if (String(input).endsWith('/api/health')) return new Response(JSON.stringify(health()));
     return new Response(html['/pricing']);
   }, noDelay);
-  assert.equal(errors.length, 3);
+  assert.equal(errors.length, 4);
 });
 
 test('a manual run cannot obscure a suspended or stale GitHub schedule', async () => {
@@ -122,4 +123,32 @@ test('a manual run cannot obscure a suspended or stale GitHub schedule', async (
   assert.match(missing.join(' '), /inactivity/);
   const unavailable = await checkUptime('--schedule-heartbeat', async () => Response.json({}, { status: 403 }), noDelay);
   assert.match(unavailable.join(' '), /Could not verify GitHub/);
+});
+
+test('the independent clock is read-only, authenticated and records only a safe verdict', async t => {
+  const { GET } = await import('../src/app/api/cron/uptime/route');
+  const previous = process.env.CRON_SECRET;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = previous;
+  });
+  process.env.CRON_SECRET = 'fake-uptime-credential';
+  const urls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(init.method, 'GET');
+    assert.equal(init.headers, undefined);
+    urls.push(url);
+    return success(url);
+  });
+  const endpoint = 'https://local.invalid/api/cron/uptime';
+  assert.equal((await GET(new Request(endpoint))).status, 401);
+  assert.equal(urls.length, 0);
+  const receipt = await GET(new Request(endpoint, { headers: { authorization: 'Bearer fake-uptime-credential' } }));
+  assert.equal(receipt.status, 200);
+  assert.equal((await receipt.json()).ok, true);
+  assert.equal(urls.length, 4);
+  const { crons } = JSON.parse(readFileSync('vercel.json', 'utf8'));
+  assert.deepEqual(crons.filter((job: {path:string}) => job.path === '/api/cron/uptime'), [
+    { path: '/api/cron/uptime', schedule: '4,19,34,49 * * * *' },
+  ]);
 });
