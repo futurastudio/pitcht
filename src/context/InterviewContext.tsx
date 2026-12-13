@@ -6,11 +6,13 @@ import { trackEvent, AnalyticsEvents } from '@/utils/analytics';
 import { useAuth } from '@/context/AuthContext';
 import { createSession, getSessionDetails, saveRecording as saveRecordingToSupabase } from '@/services/sessionManager';
 import type { User } from '@supabase/supabase-js';
-import type { Question, SessionType } from '@/types/interview';
+import type { FeedbackResponse, Question, SessionType } from '@/types/interview';
 
 export interface Recording {
     questionId: string;
     questionText: string;
+    processing?: boolean;
+    coach?: Pick<FeedbackResponse, 'summary' | 'improvements' | 'strengths'>;
     videoUrl?: string; // Private Supabase storage path for replay
     recordingId?: string; // Database recording ID - for saving analyses
     timestamp: number;
@@ -109,11 +111,12 @@ function AccountInterview({ children }: { children: ReactNode }) {
                 setSessionType(session.session_type);
                 setSessionContext(session.context || '');
                 setQuestions(restoredQuestions);
-                setRecordings(session.recordings.map((row: { id: string; question_id: string; created_at: string; video_url: string; transcript?: string; duration?: number; words_per_minute?: number; filler_word_count?: number }) => ({
+                setRecordings(session.recordings.map((row: { id: string; question_id: string; created_at: string; video_url: string; transcript?: string; duration?: number; words_per_minute?: number; filler_word_count?: number; analyses?: Recording["coach"][] | Recording["coach"] }) => ({
                     questionId: row.question_id,
                     questionText: restoredQuestions.find(q => q.id === row.question_id)?.text || '',
                     recordingId: row.id,
                     videoUrl: row.video_url,
+                    coach: Array.isArray(row.analyses) ? row.analyses[0] : row.analyses,
                     transcript: row.transcript ?? undefined,
                     duration: row.duration ?? undefined,
                     wordsPerMinute: row.words_per_minute ?? undefined,

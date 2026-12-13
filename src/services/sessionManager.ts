@@ -153,16 +153,16 @@ export async function saveRecording(
       transcript: transcript,
       duration: Math.round(duration),
       // Speech metrics (round to integers)
-      words_per_minute: metrics.wordsPerMinute ? Math.round(metrics.wordsPerMinute) : null,
-      filler_word_count: metrics.fillerWordCount ? Math.round(metrics.fillerWordCount) : null,
-      clarity_score: metrics.clarityScore ? Math.round(metrics.clarityScore) : null,
-      pacing_score: metrics.pacingScore ? Math.round(metrics.pacingScore) : null,
+      words_per_minute: metrics.wordsPerMinute != null ? Math.round(metrics.wordsPerMinute) : null,
+      filler_word_count: metrics.fillerWordCount != null ? Math.round(metrics.fillerWordCount) : null,
+      clarity_score: metrics.clarityScore != null ? Math.round(metrics.clarityScore) : null,
+      pacing_score: metrics.pacingScore != null ? Math.round(metrics.pacingScore) : null,
       // Video metrics (round to integers)
-      eye_contact_percentage: metrics.eyeContactPercentage ? Math.round(metrics.eyeContactPercentage) : null,
-      gaze_stability: metrics.gazeStability ? Math.round(metrics.gazeStability) : null,
+      eye_contact_percentage: metrics.eyeContactPercentage != null ? Math.round(metrics.eyeContactPercentage) : null,
+      gaze_stability: metrics.gazeStability != null ? Math.round(metrics.gazeStability) : null,
       dominant_emotion: metrics.dominantEmotion,
-      emotion_confidence: metrics.emotionConfidence ? Math.round(metrics.emotionConfidence) : null,
-      presence_score: metrics.presenceScore ? Math.round(metrics.presenceScore) : null,
+      emotion_confidence: metrics.emotionConfidence != null ? Math.round(metrics.emotionConfidence) : null,
+      presence_score: metrics.presenceScore != null ? Math.round(metrics.presenceScore) : null,
     })
     .select('id')
     .single();

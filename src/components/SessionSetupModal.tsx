@@ -26,6 +26,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
     const { setSessionType, setSessionContext, setQuestions, clearSession } = useInterview();
     const { user, subscriptionStatus } = useAuth();
     const [context, setContext] = useState(draft?.context ?? '');
+    const [single, setSingle] = useState(draft?.single ?? false);
     const [isGenerating, setIsGenerating] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [showPaywall, setShowPaywall] = useState(false);
@@ -58,6 +59,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
                     sessionType: sessionType as SessionType,
                     context: contextValue.trim(),
                     difficulty: 'intermediate',
+                    mode: single ? 'single' : 'mock',
                 }),
             });
 
@@ -79,7 +81,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
             setError(err instanceof Error ? err.message : 'An unexpected error occurred');
             setIsGenerating(false);
         }
-    }, [sessionType, clearSession, setSessionType, setSessionContext, setQuestions, router]);
+    }, [single, sessionType, clearSession, setSessionType, setSessionContext, setQuestions, router]);
 
     /**
      * Full start flow with auth + paywall checks.
@@ -147,7 +149,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
         pendingResume.current = true;
     }, []);
 
-    const returnDraft = { type: sessionType as SessionType, context, single: false, experience: '' };
+    const returnDraft = { type: sessionType as SessionType, context, single, experience: '' };
     // Early return AFTER all hooks — respects React rules of hooks
     if (!isOpen) return null;
 
@@ -170,6 +172,13 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
                     ) : (
                         <form onSubmit={event => { event.preventDefault(); void runStart(); }} className="space-y-5 text-white">
                             <h2 className="text-2xl font-semibold tracking-tight">{sessionTitle}</h2>
+                            <div role="group" aria-label="Practice length" className="grid grid-cols-2 rounded-full bg-black/30 p-1">
+                                {['One question', 'Full mock'].map((label, index) => (
+                                    <button type="button" key={label} onClick={() => setSingle(index === 0)} aria-pressed={single === (index === 0)}
+                                        className="rounded-full py-2 text-sm font-medium aria-pressed:bg-white aria-pressed:text-black">{label}</button>
+                                ))}
+                            </div>
+                            <p className="text-sm text-sky-100">{single ? 'Record, get one coaching tip and retry. All takes count as one session when you finish.' : 'Practice a set of questions. Finish after a saved answer or complete the set for review.'}</p>
                             <div>
                                 <label className="block text-sm font-medium mb-2" htmlFor="posting">
                                     {sessionType === 'presentation' ? 'Topic and audience' : 'Role or job posting'} <span className="text-white/60"> · optional</span>

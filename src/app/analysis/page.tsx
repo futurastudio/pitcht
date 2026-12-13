@@ -153,7 +153,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                 const rows: DbRecordingRow[] = ((data?.recordings as DbRecordingRow[]) || []).slice().sort((a, b) => {
                     const qa = questionMap.get(a.question_id || '');
                     const qb = questionMap.get(b.question_id || '');
-                    return (qa?.position ?? 0) - (qb?.position ?? 0);
+                    return (qa?.position ?? 0) - (qb?.position ?? 0) || Date.parse(a.created_at ?? '') - Date.parse(b.created_at ?? '');
                 });
                 const mapped: Recording[] = rows.map(r => dbRowToRecording(r, questionMap.get(r.question_id || '')));
                 setHydratedRecordings(mapped);
@@ -220,7 +220,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                 const rows: DbRecordingRow[] = ((data?.recordings as DbRecordingRow[]) || []).slice().sort((a, b) => {
                     const qa = questionMap.get(a.question_id || '');
                     const qb = questionMap.get(b.question_id || '');
-                    return (qa?.position ?? 0) - (qb?.position ?? 0);
+                    return (qa?.position ?? 0) - (qb?.position ?? 0) || Date.parse(a.created_at ?? '') - Date.parse(b.created_at ?? '');
                 });
                 const mapped: Recording[] = rows.map(r => dbRowToRecording(r, questionMap.get(r.question_id || '')));
                 setHydratedRecordings(mapped);

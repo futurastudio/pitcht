@@ -32,7 +32,7 @@ export async function POST(request: NextRequest) {
 
     // Parse request body
     const body: SessionContext | null = await request.json().catch(() => null);
-    if (!body || (body.context != null && (typeof body.context !== 'string' || body.context.length > MAX_CONTEXT_CHARS))
+    if (!body || (body.mode != null && !['single', 'mock'].includes(body.mode)) || (body.context != null && (typeof body.context !== 'string' || body.context.length > MAX_CONTEXT_CHARS))
       || (body.difficulty != null && !['beginner', 'intermediate', 'advanced'].includes(body.difficulty))) {
       return NextResponse.json({ error: 'Check the description and keep it under 20,000 characters.' }, { status: 400 });
     }
@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'You have used your three free sessions.' }, { status: 403 });
     }
     const questions = await generateQuestions({
-      sessionType: body.sessionType, context: body.context ?? '', difficulty: body.difficulty,
+      sessionType: body.sessionType, mode: body.mode, context: body.context ?? '', difficulty: body.difficulty,
     });
 
     // Prepare response

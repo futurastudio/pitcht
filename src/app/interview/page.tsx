@@ -5,6 +5,8 @@ import { ANSWER_SECONDS, captureIssue } from '@/utils/recording';
 import { apiFetch } from '@/utils/api';
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import AnswerCoach from '@/components/AnswerCoach';
+import { sameQuestionTakes } from '@/utils/takes';
 import Prompter from '@/components/Prompter';
 import Controls from '@/components/Controls';
 import ContextModal from '@/components/ContextModal';
@@ -26,6 +28,8 @@ export default function InterviewPage() {
     const { user, loading: authLoading } = useAuth();
     const { cameraStatus } = useCameraStatus();
 
+    const [retrying, setRetrying] = useState(false);
+    const single = questions.length === 1;
     const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
     const [isRecording, setIsRecording] = useState(false);
     const [isContextModalOpen, setIsContextModalOpen] = useState(false);
@@ -355,7 +359,7 @@ export default function InterviewPage() {
                 console.error('Failed to save feedback to database:', error);
                 throw error;
             }
-
+            updateRecording(recordingId, { coach: feedback });
         } catch (error) {
             console.error('Error generating AI feedback:', error);
             toast.error('Feedback Generation Failed', {
@@ -462,6 +466,7 @@ export default function InterviewPage() {
                 // Background transcription → DB update → AI feedback pipeline.
                 // Only runs if we have a DB row to update.
                 if (savedRecordingId) {
+                    updateRecording(savedRecordingId, { processing: true });
                     const transcriptionPromise = transcribeRecording(audioBlob);
                     // Capture in a const so TS narrows inside the async callback
                     const recordingIdForPipeline: string = savedRecordingId;
@@ -535,6 +540,7 @@ export default function InterviewPage() {
                             duration: 7000,
                         });
                     }).finally(() => {
+                        updateRecording(recordingIdForPipeline, { processing: false });
                         // Always clear the transcribing indicator, regardless of
                         // outcome. The .then() above can early-return on an empty
                         // transcript WITHOUT throwing (so .catch never fires),
@@ -558,6 +564,10 @@ export default function InterviewPage() {
             captured = undefined;
 
             trackEvent('answer_saved', { mode: questions.length === 1 ? 'single' : 'mock' });
+            if (single) {
+                setRetrying(false);
+                return;
+            }
             if (interrupted) {
                 toast.info('Recording stopped when you left the tab. Your answer is saved.');
                 return;
@@ -678,6 +688,17 @@ export default function InterviewPage() {
                 </div>
             </main>
         );
+    }
+
+    const takes = sameQuestionTakes(recordings, currentQuestion.id);
+    if (single && takes.length && !retrying && !recovery) {
+        return <AnswerCoach key={takes[takes.length - 1].recordingId} question={currentQuestion.text}
+            takes={takes} saving={saving} onFinish={() => void finish()}
+            onRetry={() => {
+                trackEvent('take_retry_started', { prior_takes: takes.length });
+                setRecordingDuration(0);
+                setRetrying(true);
+            }} />;
     }
 
     return (
@@ -850,6 +871,7 @@ export default function InterviewPage() {
                 isRecording={isRecording}
                 onToggleRecording={handleToggleRecording}
                 onPreviousQuestion={handlePreviousQuestion}
+                single={single}
                 onNextQuestion={handleNextQuestion}
                 currentQuestionIndex={currentQuestionIndex}
                 recordingDuration={recordingDuration}

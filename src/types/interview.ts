@@ -17,6 +17,7 @@ export interface Question {
 }
 
 export interface SessionContext {
+  mode?: 'single' | 'mock';
   sessionType: SessionType;
   context: string; // Full job description, presentation topic, or sales scenario
   difficulty?: DifficultyLevel;

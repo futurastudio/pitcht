@@ -3,6 +3,7 @@
 import React from 'react';
 
 interface ControlsProps {
+    single?: boolean;
     isRecording: boolean;
     onToggleRecording: () => void;
     onPreviousQuestion: () => void;
@@ -13,7 +14,7 @@ interface ControlsProps {
     recordingDisabled?: boolean; // Camera unavailable / skip mode active
 }
 
-export default function Controls({ isRecording, onToggleRecording, onPreviousQuestion, onNextQuestion, currentQuestionIndex, recordingDuration = 0, isTranscribing = false, recordingDisabled = false }: ControlsProps) {
+export default function Controls({ single, isRecording, onToggleRecording, onPreviousQuestion, onNextQuestion, currentQuestionIndex, recordingDuration = 0, isTranscribing = false, recordingDisabled = false }: ControlsProps) {
     return (
         <div className="absolute bottom-12 sm:bottom-10 left-1/2 transform -translate-x-1/2 z-20">
             <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-full px-4 py-2 sm:px-6 sm:py-4 flex items-center space-x-4 sm:space-x-6">
@@ -67,8 +68,7 @@ export default function Controls({ isRecording, onToggleRecording, onPreviousQue
                     </div>
                 </button>
 
-                {/* Next Question (Manual Override) */}
-                <button
+                {single ? <span className="w-14" /> : <button
                     onClick={onNextQuestion}
                     disabled={isTranscribing}
                     aria-label="Next question"
@@ -82,7 +82,7 @@ export default function Controls({ isRecording, onToggleRecording, onPreviousQue
                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={`w-6 h-6 text-white transition-transform ${!isTranscribing && 'group-hover:scale-110'}`}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M3 8.688c0-.864.933-1.405 1.683-.977l7.108 4.062a1.125 1.125 0 010 1.953l-7.108 4.062A1.125 1.125 0 013 16.81V8.688zM12.75 8.688c0-.864.933-1.405 1.683-.977l7.108 4.062a1.125 1.125 0 010 1.953l-7.108 4.062a1.125 1.125 0 01-1.683-.977V8.688z" />
                     </svg>
-                </button>
+                </button>}
 
             </div>
         </div>
