@@ -78,7 +78,7 @@ export default function PaywallModal({ isOpen, onClose, reason }: PaywallModalPr
             Maybe later
           </button>
 
-          {/* Money-back guarantee */}
+          {/* Billing terms */}
           <div className="mt-6 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-white/50 text-xs">
             <span className="inline-flex items-center gap-1.5">
               <CreditCard className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -90,7 +90,7 @@ export default function PaywallModal({ isOpen, onClose, reason }: PaywallModalPr
               Cancel anytime
             </span>
             <span className="text-white/25">•</span>
-            <span>30-day money-back guarantee</span>
+            <a className="underline" href="/terms" target="_blank" rel="noopener noreferrer">Refund terms</a>
           </div>
         </div>
       </div>

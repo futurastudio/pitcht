@@ -14,9 +14,8 @@ export default function PricingPage() {
   const router = useRouter();
   const { user, subscriptionStatus, refreshSubscriptionStatus } = useAuth();
   const [isLoading, setIsLoading] = useState<string | null>(null);
-  // Default to annual — anchoring users on the better-value price reduces
-  // decision friction and lifts annual conversion. Users can toggle to monthly.
-  const [billing, setBilling] = useState<'monthly' | 'annual'>('annual');
+  // Keep the displayed starting interval consistent with the upgrade prompt.
+  const [billing, setBilling] = useState<'monthly' | 'annual'>('monthly');
 
   const monthlyPriceId = process.env.NEXT_PUBLIC_STRIPE_PRICE_MONTHLY!;
   const annualPriceId = process.env.NEXT_PUBLIC_STRIPE_PRICE_ANNUAL!;
@@ -26,10 +25,9 @@ export default function PricingPage() {
   // Refresh subscription on every mount so the page always reflects the real
   // account state — whether the user just paid, just cancelled, or came back
   // to check pricing again.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (user) refreshSubscriptionStatus();
-  }, []);
+    if (user) void refreshSubscriptionStatus();
+  }, [user, refreshSubscriptionStatus]);
 
   // When the window regains focus (Electron: user returns from system browser
   // after visiting Stripe), clear the stuck loading state and re-check status.
@@ -156,7 +154,7 @@ export default function PricingPage() {
                 <span className="text-green-400 mt-1">✓</span>
                 <div>
                   <p className="text-white font-medium">3 free sessions</p>
-                  <p className="text-white/50 text-sm">Full access to all features</p>
+                  <p className="text-white/50 text-sm">Three sessions total. Retakes within a session are included.</p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
@@ -176,8 +174,8 @@ export default function PricingPage() {
               <div className="flex items-start gap-3">
                 <span className="text-green-400 mt-1">✓</span>
                 <div>
-                  <p className="text-white font-medium">Basic analytics</p>
-                  <p className="text-white/50 text-sm">Performance metrics</p>
+                  <p className="text-white font-medium">History and progress</p>
+                  <p className="text-white/50 text-sm">Review your saved answers and progress</p>
                 </div>
               </div>
             </div>
@@ -278,7 +276,7 @@ export default function PricingPage() {
                 <span className="text-green-400 mt-1">✓</span>
                 <div>
                   <p className="text-white font-medium">Eye contact & speech metrics</p>
-                  <p className="text-white/50 text-sm">Every session, every answer</p>
+                  <p className="text-white/50 text-sm">When tracking and transcription are available</p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
