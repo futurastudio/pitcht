@@ -80,7 +80,7 @@ export default function AnswerCoach({ question, takes, onRetry, onFinish, onFoll
                     </button>
                     <button disabled={saving} className="rounded-full border border-white/25 px-5 py-3 text-sm font-semibold disabled:opacity-50" onClick={onFinish}>{saving ? 'Saving…' : 'Finish & review'}</button>
                 </div>
-                <p className="text-sm text-white/70">All takes count as one session when you finish. You can come back from History.</p>
+                <p className="text-sm text-white/70">All takes count as one session when you finish. A retry or follow-up reopens the camera preview. You can return from History.</p>
                 {tip?.followUp && onFollowUp && <aside className="rounded-2xl border border-white/15 p-5">
                     <p className="mb-2 text-xs uppercase tracking-widest text-sky-200">Optional follow-up</p>
                     <p>{tip.followUp}</p>

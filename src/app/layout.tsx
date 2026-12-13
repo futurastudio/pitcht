@@ -49,8 +49,6 @@ export default function RootLayout({
                 <div className="relative z-10 w-full h-full">
                   {children}
                 </div>
-                {/* First-time onboarding overlay — mounted globally so it fires
-                    on whichever route a new signup lands on (not just `/`). */}
               </CameraProvider>
             </InterviewProvider>
           </AuthProvider>

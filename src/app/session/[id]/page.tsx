@@ -14,6 +14,7 @@ import PaywallModal from '@/components/PaywallModal';
 
 interface Recording {
   id: string;
+  created_at?: string;
   video_url: string | null;
   transcript: string | null;
   duration: number | null;
@@ -93,6 +94,8 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
       setIsLoading(true);
       try {
         const data = await getSessionDetails(id);
+        if (data.user_id !== user.id) throw new Error('Unavailable session');
+        data.recordings?.sort((a: Recording, b: Recording) => Date.parse(a.created_at ?? '') - Date.parse(b.created_at ?? ''));
         setSession(data);
 
         // Auto-select first recording
@@ -224,6 +227,12 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
           </div>
         </div>
 
+        {selectedRecording && <Link
+          href={'/analysis?sessionId=' + encodeURIComponent(id) + '&take=' + encodeURIComponent(selectedRecording.id)}
+          className="mb-5 inline-flex text-sm font-medium text-sky-200 underline underline-offset-4">
+          Open full review and processing options for this take
+        </Link>}
+
         <div className="flex flex-col md:flex-row gap-4 md:gap-6">
           {/* Left Sidebar: Recording List (30%) */}
           <div className="w-full md:w-[30%] flex-shrink-0">
@@ -234,7 +243,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
               </h2>
 
               <div className="space-y-2 max-h-48 md:max-h-[calc(100vh-200px)] overflow-y-auto pr-2 custom-scrollbar">
-                {session.recordings.map((rec) => {
+                {session.recordings.map((rec, index) => {
                   const question = session.questions.find(q => q.id === rec.question_id);
                   return (
                     <button
@@ -252,7 +261,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                     >
                       <div className="flex items-start justify-between gap-2 mb-2">
                         <span className="text-[10px] text-white/50 font-semibold tracking-wider uppercase">
-                          Q{(question?.position || 0) + 1}
+                          Q{(question?.position || 0) + 1} · Take {session.recordings.slice(0, index + 1).filter(row => row.question_id === rec.question_id).length}
                         </span>
                         {rec.duration && (
                           <span className="text-[10px] text-white/60 font-mono bg-white/10 px-1.5 py-0.5 rounded">

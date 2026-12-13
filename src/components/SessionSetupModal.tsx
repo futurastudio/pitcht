@@ -203,7 +203,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
                                 {sessionType === 'presentation' ? 'What should your audience remember?' : 'A story you could tell'} <span className="text-white/60"> · optional</span>
                                 <textarea id="experience" value={experience} onChange={e => setExperience(e.target.value)} maxLength={600}
                                     className="mt-2 block w-full rounded-2xl border border-white/20 bg-black/25 px-4 py-3 text-sm"
-                                    placeholder={sessionType === 'presentation' ? 'The decision I want my audience to make…' : 'I organized a campus event, helped a teammate in class or solved a problem at work…'} rows={2} />
+                                    placeholder={sessionType === 'presentation' ? 'The decision I want my audience to make…' : 'I organized a campus event or helped a classmate…'} rows={2} />
                             </label>
                             <p className="text-xs text-white/75 leading-relaxed">
                                 Pitcht saves recorded video and audio to your account for replay. AI uses your context, transcript and delivery metrics for coaching. Skip sensitive details.{' '}

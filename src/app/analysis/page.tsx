@@ -102,7 +102,8 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
     const isHydrating = Boolean(sessionIdParam && hydratedRecordings === null && (user || authLoading));
     const [hydrateError, setHydrateError] = useState<string | null>(null);
 
-    const [selectedId, setSelectedId] = useState<string>();
+    const requestedTake = useSearchParams().get('take');
+    const [selectedId, setSelectedId] = useState<string | null>(requestedTake);
     const [videoSrc, setVideoSrc] = useState<string | null>(null);
     const [feedback, setFeedback] = useState<GenerateFeedbackResponse | null>(null);
     const [isGeneratingFeedback, setIsGeneratingFeedback] = useState(false);
@@ -568,7 +569,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                                         key={idx}
                                         onClick={() => {
                                             if (selectedRecording === rec) return;
-                                            setSelectedId(rec.recordingId);
+                                            setSelectedId(rec.recordingId ?? null);
                                             setRetryError(null);
                                             setVideoSrc(null);
                                             setFeedback(null);
@@ -582,13 +583,13 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                                         }`}
                                     >
                                         <div className="flex items-start justify-between gap-2 mb-2">
-                                            <span className="text-[10px] text-white/50 font-semibold tracking-wider uppercase">Q{idx + 1}</span>
+                                            <span className="text-[10px] text-white/50 font-semibold tracking-wider uppercase">Q{questions.findIndex(q => q.id === rec.questionId) + 1 || '—'} · Take {recordings.slice(0, idx + 1).filter(row => row.questionId === rec.questionId).length}</span>
                                             {rec.duration ? (
                                                 <span className="text-[10px] text-white/60 font-mono bg-white/10 px-1.5 py-0.5 rounded">
                                                     {Math.floor(rec.duration / 60)}:{Math.floor(rec.duration % 60).toString().padStart(2, '0')}
                                                 </span>
                                             ) : (
-                                                <span className="text-[10px] text-white/40 italic">Skipped</span>
+                                                <span className="text-[10px] text-white/40 italic">Duration unavailable</span>
                                             )}
                                         </div>
                                         <p className="text-xs font-medium text-white/80 line-clamp-3 leading-relaxed">
