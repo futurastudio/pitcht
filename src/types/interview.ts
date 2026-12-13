@@ -88,6 +88,8 @@ export interface CommunicationPatterns {
 }
 
 export interface FeedbackImprovement {
+  evidence?: string;
+  followUp?: string;
   area: string;
   detail: string;
   suggestion: string;

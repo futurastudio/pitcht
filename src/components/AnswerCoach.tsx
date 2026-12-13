@@ -42,10 +42,11 @@ type Props = {
     takes: Recording[];
     onRetry: () => void;
     onFinish: () => void;
+    onFollowUp?: (text: string) => void;
     saving: boolean;
 };
 
-export default function AnswerCoach({ question, takes, onRetry, onFinish, saving }: Props) {
+export default function AnswerCoach({ question, takes, onRetry, onFinish, onFollowUp, saving }: Props) {
     const latest = takes[takes.length - 1];
     const tip = coachingTip(latest.coach?.improvements);
     const [compare, setCompare] = useState(false);
@@ -67,6 +68,7 @@ export default function AnswerCoach({ question, takes, onRetry, onFinish, saving
                 <section aria-live="polite" className="rounded-3xl border border-sky-200/25 bg-sky-200/10 p-6 backdrop-blur-xl">
                     {tip ? <>
                         <h2 className="text-xs font-semibold uppercase tracking-widest text-sky-200">Try this on your next take</h2>
+                        {tip.evidence && <blockquote className="mt-3 border-l-2 border-sky-300/60 pl-3 text-sm text-white/80">“{tip.evidence}”</blockquote>}
                         <p className="my-3 text-xl leading-snug">{tip.suggestion}</p>
                         {latest.coach?.strengths?.[0]?.detail && <p className="text-sm text-white/80"><strong>Keep doing this. </strong>{latest.coach.strengths[0].detail}</p>}
                     </> : latest.processing ? 'Finding one thing to work on…' :
@@ -79,6 +81,11 @@ export default function AnswerCoach({ question, takes, onRetry, onFinish, saving
                     <button disabled={saving} className="rounded-full border border-white/25 px-5 py-3 text-sm font-semibold disabled:opacity-50" onClick={onFinish}>{saving ? 'Saving…' : 'Finish & review'}</button>
                 </div>
                 <p className="text-sm text-white/70">All takes count as one session when you finish. You can come back from History.</p>
+                {tip?.followUp && onFollowUp && <aside className="rounded-2xl border border-white/15 p-5">
+                    <p className="mb-2 text-xs uppercase tracking-widest text-sky-200">Optional follow-up</p>
+                    <p>{tip.followUp}</p>
+                    <button disabled={saving} onClick={() => onFollowUp(tip.followUp!)} className="mt-3 text-sm font-medium text-sky-200 underline underline-offset-4">Answer follow-up in this session</button>
+                </aside>}
                 {takes.length > 1 && <button aria-expanded={compare} className="text-sky-200 underline underline-offset-4" onClick={() => {
                     if (!compare) trackEvent('takes_compared', { takes: takes.length });
                     setCompare(!compare);

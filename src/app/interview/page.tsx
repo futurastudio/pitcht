@@ -6,7 +6,9 @@ import { apiFetch } from '@/utils/api';
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import AnswerCoach from '@/components/AnswerCoach';
-import { sameQuestionTakes } from '@/utils/takes';
+import { coachingContext } from '@/utils/coaching';
+import { supabase } from '@/services/supabase';
+import { coachingTip, sameQuestionTakes } from '@/utils/takes';
 import Prompter from '@/components/Prompter';
 import Controls from '@/components/Controls';
 import ContextModal from '@/components/ContextModal';
@@ -24,12 +26,13 @@ import * as Sentry from '@sentry/nextjs';
 
 export default function InterviewPage() {
     const router = useRouter();
-    const { addRecording, updateRecording, sessionType, sessionContext, questions, sessionId, recordings, restoring, sessionFailed } = useInterview();
+    const { addRecording, updateRecording, setQuestions, sessionType, sessionContext, questions, sessionId, recordings, restoring, sessionFailed } = useInterview();
     const { user, loading: authLoading } = useAuth();
     const { cameraStatus } = useCameraStatus();
 
     const [retrying, setRetrying] = useState(false);
-    const single = questions.length === 1;
+    const single = questions.length === 1 || (questions.length === 2 &&
+        recordings.some(r => r.questionId === questions[0]?.id && coachingTip(r.coach?.improvements)?.followUp === questions[1]?.text));
     const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
     const [isRecording, setIsRecording] = useState(false);
     const [isContextModalOpen, setIsContextModalOpen] = useState(false);
@@ -44,6 +47,29 @@ export default function InterviewPage() {
     const [saving, setSaving] = useState(false);
     const [recovery, setRecovery] = useState<{ url: string; reason: string } | null>(null);
     const busy = isRecording || countdown !== null || saving || Boolean(recovery);
+    const addingFollowUp = useRef(false);
+    const addFollowUp = async (text: string) => {
+        if (addingFollowUp.current || !sessionId || questions.length !== 1 || busy) return;
+        addingFollowUp.current = true;
+        setSaving(true);
+        const question = { id: crypto.randomUUID(), text, type: 'challenge' as const, difficulty: 3 };
+        try {
+            const { error } = await supabase.from('questions').insert({
+                id: question.id, session_id: sessionId, question_text: text,
+                position: 1, question_type: question.type, difficulty: question.difficulty,
+            });
+            if (error) throw error;
+            setQuestions([...questions, question]);
+            setCurrentQuestionIndex(1);
+            setRecordingDuration(0);
+            trackEvent('follow_up_started');
+        } catch {
+            toast.error('Couldn’t save the follow-up. Your original answer is still available.');
+        } finally {
+            addingFollowUp.current = false;
+            setSaving(false);
+        }
+    };
     const busyRef = useRef(false);
     const savingRef = useRef(false);
 
@@ -295,6 +321,7 @@ export default function InterviewPage() {
 
             if (!user || session?.user.id !== user.id) return;
 
+            const previous = sameQuestionTakes(recordings, currentQuestion.id).at(-1);
             // Call feedback API
             const response = await apiFetch('/api/generate-feedback', {
                 method: 'POST',
@@ -306,7 +333,8 @@ export default function InterviewPage() {
                     sessionType: sessionType,
                     questionText: questionText,
                     transcript: transcript,
-                    context: interviewContext || sessionContext || '',
+                    context: coachingContext(sessionContext, interviewContext,
+                        previous?.transcript, coachingTip(previous?.coach?.improvements)?.suggestion),
                     duration: duration,
                     wordsPerMinute: speechMetrics.wordsPerMinute,
                     fillerWordCount: speechMetrics.fillerWordCount,
@@ -387,7 +415,7 @@ export default function InterviewPage() {
             const answered = new Set(recordings.map(r => r.questionId));
             if (lastQuestionId) answered.add(lastQuestionId);
             trackEvent(AnalyticsEvents.SESSION_COMPLETED, {
-                questions_answered: answered.size, mode: questions.length === 1 ? 'single' : 'mock',
+                questions_answered: answered.size, mode: single ? 'single' : 'mock',
             });
             router.push('/analysis?sessionId=' + sessionId);
         } catch (error) {
@@ -563,7 +591,7 @@ export default function InterviewPage() {
             }
             captured = undefined;
 
-            trackEvent('answer_saved', { mode: questions.length === 1 ? 'single' : 'mock' });
+            trackEvent('answer_saved', { mode: single ? 'single' : 'mock' });
             if (single) {
                 setRetrying(false);
                 return;
@@ -693,6 +721,7 @@ export default function InterviewPage() {
     const takes = sameQuestionTakes(recordings, currentQuestion.id);
     if (single && takes.length && !retrying && !recovery) {
         return <AnswerCoach key={takes[takes.length - 1].recordingId} question={currentQuestion.text}
+            onFollowUp={questions.length === 1 ? addFollowUp : undefined}
             takes={takes} saving={saving} onFinish={() => void finish()}
             onRetry={() => {
                 trackEvent('take_retry_started', { prior_takes: takes.length });

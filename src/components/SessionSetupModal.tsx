@@ -2,6 +2,8 @@
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import { practiceContext } from '@/utils/coaching';
+import { MAX_CONTEXT_CHARS } from '@/utils/practiceLimits';
 import type { PracticeDraft } from '@/utils/practiceDraft';
 import { useInterview } from '@/context/InterviewContext';
 import { useAuth } from '@/context/AuthContext';
@@ -26,6 +28,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
     const { setSessionType, setSessionContext, setQuestions, clearSession } = useInterview();
     const { user, subscriptionStatus } = useAuth();
     const [context, setContext] = useState(draft?.context ?? '');
+    const [experience, setExperience] = useState(draft?.experience ?? '');
     const [single, setSingle] = useState(draft?.single ?? false);
     const [isGenerating, setIsGenerating] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -88,6 +91,11 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
      * Reads from component state directly — always uses current values.
      */
     const runStart = useCallback(async () => {
+        const description = practiceContext(context, experience);
+        if (description.length > MAX_CONTEXT_CHARS) {
+            setError('Please shorten your posting and notes to 20,000 characters combined.');
+            return;
+        }
         // Gate 1: Not authenticated — show signup modal, preserve context state
         if (!user) {
             setShowSignup(true);
@@ -115,8 +123,8 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
             }
         }
 
-        await runGenerate(context);
-    }, [user, subscriptionStatus, context, runGenerate]);
+        await runGenerate(description);
+    }, [user, subscriptionStatus, experience, context, runGenerate]);
 
     // Login may publish its auth event before or after closing the dialog.
     // Resume exactly once after both steps have completed.
@@ -149,7 +157,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
         pendingResume.current = true;
     }, []);
 
-    const returnDraft = { type: sessionType as SessionType, context, single, experience: '' };
+    const returnDraft = { type: sessionType as SessionType, context, single, experience };
     // Early return AFTER all hooks — respects React rules of hooks
     if (!isOpen) return null;
 
@@ -191,6 +199,12 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
                                     Use a sample posting
                                 </button>}
                             </div>
+                            <label htmlFor="experience" className="block text-sm font-medium">
+                                {sessionType === 'presentation' ? 'What should your audience remember?' : 'A story you could tell'} <span className="text-white/60"> · optional</span>
+                                <textarea id="experience" value={experience} onChange={e => setExperience(e.target.value)} maxLength={600}
+                                    className="mt-2 block w-full rounded-2xl border border-white/20 bg-black/25 px-4 py-3 text-sm"
+                                    placeholder={sessionType === 'presentation' ? 'The decision I want my audience to make…' : 'I organized a campus event, helped a teammate in class or solved a problem at work…'} rows={2} />
+                            </label>
                             <p className="text-xs text-white/75 leading-relaxed">
                                 Pitcht saves recorded video and audio to your account for replay. AI uses your context, transcript and delivery metrics for coaching. Skip sensitive details.{' '}
                                 <a href="/privacy" target="_blank" rel="noopener noreferrer" className="underline">Privacy</a>
