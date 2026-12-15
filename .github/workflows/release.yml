@@ -1,117 +1,127 @@
-name: Build and Release
+name: Verify signed desktop installers
 
 on:
   push:
-    tags:
-      - 'v*'  # Triggers on version tags like v1.0.0, v1.2.3
+    tags: ['v*']
 
 permissions:
-  contents: write  # Required to create GitHub Releases and upload assets
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build-mac:
-    name: Build macOS
-    runs-on: macos-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build Electron (Mac)
-        run: npm run electron-build
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload Mac arm64 DMG
-        uses: actions/upload-artifact@v6
-        with:
-          name: mac-arm64
-          path: release/*-arm64.dmg
-
-      - name: Upload Mac x64 DMG
-        uses: actions/upload-artifact@v6
-        with:
-          name: mac-x64
-          path: |
-            release/Pitcht-*.dmg
-            !release/*-arm64.dmg
-
-  build-windows:
-    name: Build Windows
-    runs-on: windows-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build Electron (Windows)
-        run: npm run electron-build -- --win
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload Windows installer
-        uses: actions/upload-artifact@v6
-        with:
-          name: windows
-          path: release/*.exe
-
-  release:
-    name: Publish GitHub Release
-    needs: [build-mac, build-windows]
+  check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Download Mac arm64
-        uses: actions/download-artifact@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          name: mac-arm64
-          path: artifacts/
-
-      - name: Download Mac x64
-        uses: actions/download-artifact@v6
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          name: mac-x64
-          path: artifacts/
+          node-version: 24
+          package-manager-cache: false
+      - name: Check tagged version against the desktop manifest
+        id: version
+        run: |
+          version=$(node desktop/build.mjs version "$GITHUB_REF_NAME")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: npm ci --ignore-scripts
+      - run: node_modules/.bin/tsc --noEmit
+      - run: node_modules/.bin/tsc -p tsconfig.electron.json --noEmit
+      - run: npm run lint
+      - run: npm test
 
-      - name: Download Windows
-        uses: actions/download-artifact@v6
+  sign:
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - runner: macos-latest
+            environment: desktop-macos
+            arch: arm64
+            file: Pitcht-${{ needs.check.outputs.version }}-arm64.dmg
+          - runner: macos-latest
+            environment: desktop-macos
+            arch: x64
+            file: Pitcht-${{ needs.check.outputs.version }}-x64.dmg
+          - runner: windows-latest
+            environment: desktop-windows
+            arch: x64
+            file: Pitcht-Setup-${{ needs.check.outputs.version }}-x64.exe
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    environment: ${{ matrix.environment }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          name: windows
-          path: artifacts/
-
-      - name: Create Release and upload files
-        uses: softprops/action-gh-release@v3
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          name: Pitcht ${{ github.ref_name }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-          body: |
-            ## Download Pitcht ${{ github.ref_name }}
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - name: Exercise a native local package in Electron with a fixture
+        if: runner.os == 'macOS' && matrix.arch == 'arm64'
+        run: |
+          npm run desktop:smoke -- "$(node -p process.arch)"
+          npm run desktop:check
+      - name: Sign, notarize and verify the macOS app and disk image
+        if: runner.os == 'macOS'
+        run: npm run electron-build -- "${{ matrix.arch }}"
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      - name: Sign and verify the Windows app and installer
+        if: runner.os == 'Windows'
+        run: npm run electron-build -- x64
+        env:
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          SIGNING_ENDPOINT: ${{ vars.SIGNING_ENDPOINT }}
+          SIGNING_ACCOUNT: ${{ vars.SIGNING_ACCOUNT }}
+          SIGNING_PROFILE: ${{ vars.SIGNING_PROFILE }}
+          SIGNING_PUBLISHER: ${{ vars.SIGNING_PUBLISHER }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: verified-${{ matrix.environment }}-${{ matrix.arch }}
+          path: release/${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
 
-            | Platform | Download |
-            |----------|----------|
-            | Mac (Apple Silicon — M1/M2/M3/M4) | `Pitcht-*-arm64.dmg` |
-            | Mac (Intel) | `Pitcht-*.dmg` |
-            | Windows | `Pitcht-Setup-*.exe` |
-
-            ### macOS install note
-            If macOS blocks the app on first open: **System Settings → Privacy & Security → scroll down → Open Anyway**
-          files: artifacts/*
-          draft: false
-          prerelease: false
+  draft:
+    needs: [check, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: verified-*
+          merge-multiple: true
+          path: artifacts
+      - name: Check all three installers and prepare a draft for manual review
+        working-directory: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          files=("Pitcht-$VERSION-arm64.dmg" "Pitcht-$VERSION-x64.dmg" "Pitcht-Setup-$VERSION-x64.exe")
+          for file in "${files[@]}"; do test -f "$file" && test -s "$file" || exit 1; done
+          sha256sum "${files[@]}" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Pitcht $GITHUB_REF_NAME" \
+            --notes "Use arm64 for Apple Silicon, x64 for Intel Macs, or Setup for Windows x64. If your operating system blocks installation, use https://app.pitcht.us and contact contact@pitcht.us." \
+            "${files[@]}" SHA256SUMS

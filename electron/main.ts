@@ -1,151 +1,125 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
-import path from 'path';
-import fs from 'fs/promises';
+import { app, BrowserWindow, dialog, session, shell } from 'electron';
+import {
+    browserLink, canCapture, isAppPage, isContactLink, isRecoveryDownload, startOrigin,
+} from './windowPolicy';
 
-let mainWindow: BrowserWindow | null;
+const origin = startOrigin(app.isPackaged, process.env.NODE_ENV);
+let mainWindow: BrowserWindow | null = null;
 
-const createWindow = () => {
-    mainWindow = new BrowserWindow({
+async function openLink(window: BrowserWindow, target: string) {
+    const from = window.webContents.getURL();
+    const link = browserLink(from, target, origin);
+    if (!link && !isContactLink(from, target, origin)) return;
+    try {
+        if (link?.google) {
+            const { response } = await dialog.showMessageBox(window, {
+                type: 'info',
+                message: 'Use Google sign-in in your browser',
+                detail: 'Choose Continue with Google on the Pitcht website. Your session will stay in that browser. To practice in the desktop app, sign in here with email and password.',
+                buttons: ['Open Pitcht in browser', 'Stay here'],
+                cancelId: 1,
+            });
+            if (response !== 0 || window.isDestroyed()) return;
+        }
+        await shell.openExternal(link?.url ?? target);
+    } catch {
+        if (!window.isDestroyed()) dialog.showErrorBox('Could not open link', 'Open app.pitcht.us in your browser to continue.');
+    }
+}
+
+function createWindow() {
+    // Use the hosted app's own CSP and relative API routes. No native file
+    // access, preload, tokens or recording paths are exposed to the web page.
+    const window = new BrowserWindow({
         width: 1200,
         height: 800,
         webPreferences: {
-            preload: path.join(__dirname, 'preload.js'),
-            nodeIntegration: false,
+            sandbox: true,
             contextIsolation: true,
+            nodeIntegration: false,
+            webSecurity: true,
+            webviewTag: false,
         },
     });
+    mainWindow = window;
+    const contents = window.webContents;
 
-    // Set Content Security Policy for Electron renderer
-    // In development, use relaxed CSP for React HMR
-    // In production, use strict CSP for security
-    const isDev = process.env.NODE_ENV === 'development';
-
-    if (!isDev) {
-        // Production loads https://app.pitcht.us — CSP applied to that origin's responses.
-        // The Vercel deployment also sets its own CSP headers; this is a defence-in-depth layer
-        // for the Electron webContents session only.
-        mainWindow.webContents.session.webRequest.onHeadersReceived((details, callback) => {
-            callback({
-                responseHeaders: {
-                    ...details.responseHeaders,
-                    'Content-Security-Policy': [
-                        [
-                            "default-src 'self' https://app.pitcht.us",
-                            "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval' 'unsafe-inline' https://app.pitcht.us https://cdn.jsdelivr.net blob:",
-                            "style-src 'self' 'unsafe-inline' https://app.pitcht.us",
-                            "img-src 'self' data: blob: https://*.supabase.co https://app.pitcht.us",
-                            "font-src 'self' data: https://app.pitcht.us",
-                            "connect-src 'self' https://app.pitcht.us https://*.supabase.co https://api.anthropic.com https://api.openai.com https://api.stripe.com https://cdn.jsdelivr.net wss://*.supabase.co",
-                            "media-src 'self' blob: https://*.supabase.co https://app.pitcht.us",
-                            "worker-src 'self' blob:",
-                            "frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://billing.stripe.com",
-                            "object-src 'none'",
-                        ].join('; ')
-                    ]
-                }
-            });
-        });
-    }
-
-    // Production: load the live Vercel deployment.
-    // The app has server-side API routes (transcription, AI feedback, Stripe, etc.)
-    // that cannot run as static files — Electron is purely the native window wrapper.
-    const startUrl = isDev
-        ? 'http://localhost:3000'
-        : 'https://app.pitcht.us';
-
-    mainWindow.loadURL(startUrl);
-
-    if (isDev) {
-        mainWindow.webContents.openDevTools();
-    }
-
-    mainWindow.on('closed', () => {
-        mainWindow = null;
+    contents.setWindowOpenHandler(({ url }) => {
+        void openLink(window, url);
+        return { action: 'deny' };
     });
-};
-
-app.whenReady().then(async () => {
-    createWindow();
-
-    app.on('activate', () => {
-        if (BrowserWindow.getAllWindows().length === 0) {
-            createWindow();
+    contents.on('will-frame-navigate', event => {
+        if (isAppPage(event.url, origin)) return;
+        event.preventDefault();
+        if (event.isMainFrame && (!event.initiator || event.initiator === contents.mainFrame)) {
+            void openLink(window, event.url);
         }
+    });
+    contents.on('will-redirect', event => {
+        if (!isAppPage(event.url, origin)) event.preventDefault();
+    });
+
+    // A grant applies to this visit to the interview screen. Invalidate it
+    // even for client-side route changes and ignore a late dialog response.
+    let navigation = 0;
+    let approved = false;
+    contents.on('did-start-navigation', event => {
+        if (event.isMainFrame) {
+            navigation++;
+            approved = false;
+        }
+    });
+    contents.session.setPermissionCheckHandler((sender, permission, requester, details) => {
+        return approved && sender === contents && !contents.isDestroyed() &&
+            isAppPage(requester, origin) && !details.embeddingOrigin &&
+            canCapture(contents.getURL(), origin, permission, { ...details, mediaTypes: [details.mediaType ?? ''] });
+    });
+    contents.session.setPermissionRequestHandler((sender, permission, reply, details) => {
+        if (sender !== contents || contents.isDestroyed() || !details.isMainFrame ||
+            !isAppPage(details.requestingUrl, origin)) return reply(false);
+
+        if (permission === 'openExternal' && 'externalURL' in details) {
+            return reply(isContactLink(contents.getURL(), details.externalURL ?? '', origin));
+        }
+        if (!canCapture(contents.getURL(), origin, permission, details)) return reply(false);
+        if (approved) return reply(true);
+        const request = navigation;
+        void dialog.showMessageBox(window, {
+            type: 'question',
+            message: 'Allow Pitcht to use your camera and microphone?',
+            detail: 'Allow access for this interview. Choose Start recording when you are ready to record an answer.',
+            buttons: ['Allow', 'Don’t allow'],
+            defaultId: 1,
+            cancelId: 1,
+        }).then(({ response }) => {
+            if (response !== 0 || contents.isDestroyed() || navigation !== request) return reply(false);
+            approved = canCapture(contents.getURL(), origin, permission, details);
+            reply(approved);
+        }, () => reply(false));
+    });
+
+    window.on('closed', () => { mainWindow = null; });
+    void window.loadURL(origin).catch(() => {
+        if (!window.isDestroyed()) dialog.showErrorBox('Could not load Pitcht', 'Check your internet connection and reload Pitcht.');
+    });
+    if (!app.isPackaged && process.env.NODE_ENV === 'development') contents.openDevTools();
+}
+
+app.whenReady().then(() => {
+    // The recovery anchor uses Chromium's normal Save dialog. Never silently
+    // store a second copy of a recording in application data.
+    session.defaultSession.on('will-download', (event, item, contents) => {
+        if (!mainWindow || mainWindow.webContents !== contents || !isAppPage(item.getInitiatorOrigin(), origin) ||
+            !isRecoveryDownload(contents.getURL(), origin, item.getURL(), item.getFilename())) {
+            event.preventDefault();
+        }
+    });
+    createWindow();
+    app.on('activate', () => {
+        if (!mainWindow) createWindow();
     });
 });
 
 app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
-        app.quit();
-    }
-});
-
-
-// Helper function to get app data directory
-const getRecordingsDirectory = async () => {
-    const userDataPath = app.getPath('userData');
-    const recordingsPath = path.join(userDataPath, 'recordings');
-
-    // Ensure directory exists
-    try {
-        await fs.access(recordingsPath);
-    } catch {
-        await fs.mkdir(recordingsPath, { recursive: true });
-    }
-
-    return recordingsPath;
-};
-
-// IPC Handlers
-ipcMain.handle('save-video', async (_event, arrayBuffer) => {
-    try {
-        const buffer = Buffer.from(arrayBuffer);
-        const recordingsDir = await getRecordingsDirectory();
-
-        // Auto-generate unique filename with timestamp
-        const filename = `recording-${Date.now()}.webm`;
-        const filePath = path.join(recordingsDir, filename);
-
-        // Save silently without user prompt
-        await fs.writeFile(filePath, buffer);
-
-        try {
-            if (process.stdout.writable) {
-                console.log('Video saved to:', filePath);
-            }
-        } catch (e) {
-            // Ignore EPIPE errors
-        }
-        return { success: true, filePath };
-    } catch (error) {
-        try {
-            if (process.stderr.writable) {
-                console.error('Failed to save video:', error);
-            }
-        } catch (e) {
-            // Ignore EPIPE errors
-        }
-        return { success: false, error: String(error) };
-    }
-});
-
-// Read video for playback on analysis page
-ipcMain.handle('read-video', async (_event, videoPath) => {
-    try {
-        const buffer = await fs.readFile(videoPath);
-        const base64 = buffer.toString('base64');
-        const dataUrl = `data:video/webm;base64,${base64}`;
-
-        return { success: true, data: dataUrl };
-    } catch (error) {
-        try {
-            if (process.stderr.writable) {
-                console.error('Failed to read video:', error);
-            }
-        } catch (e) {
-            // Ignore EPIPE errors
-        }
-        return { success: false, error: String(error) };
-    }
+    if (process.platform !== 'darwin') app.quit();
 });
