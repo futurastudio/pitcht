@@ -48,9 +48,10 @@ export function hasFreshSchedule(payload: unknown, now = Date.now()): boolean {
   );
 }
 
-type Page = '/' | '/pricing';
+type Page = '/' | '/pricing' | 'landing';
 const markers: Record<Page, RegExp[]> = {
-  '/': [/\bJob Interview\b/i, /\bInternship Interview\b/i, /\bStart Session\b/i],
+  landing: [/\binterview/i, /\bpractice/i],
+  '/': [/\bJob Interview\b/i, /\bInternship Interview\b/i, /\b(?:Start Session|Start practice|Practice one question)\b/i],
   '/pricing': [/\bPricing\b/i, /\bFree\b/i, /\bPro\b/i, /\bMonthly\b/i, /\bAnnual\b/i],
 };
 
@@ -59,26 +60,26 @@ export function pageFailure(path: Page, html: string): string | null {
   // custom 404 can return HTTP 200 without any visible practice or plan UI.
   const markup = html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>|<!--[\s\S]*?-->/gi, ' ');
   const text = markup.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
-  if (!/<main\b/i.test(markup) || !/<h1\b/i.test(markup) || !/\bPitcht\b/i.test(text) ||
+  if ((path === 'landing' ? !/href=["']https:\/\/app\.pitcht\.us(?:["'/?])/i.test(markup) : !/<main\b/i.test(markup)) || !/<h1\b/i.test(markup) || !/\bPitcht\b/i.test(text) ||
       !markers[path].every((term) => term.test(text))) {
     return path + ' is missing expected Pitcht content';
   }
   return null;
 }
 
-const publicPaths = ['/api/health', '/', '/pricing'] as const;
+const publicPaths = ['/api/health', '/', '/pricing', 'landing'] as const;
 type Target = (typeof publicPaths)[number] | '--heartbeat' | '--schedule-heartbeat';
 
 async function probe(target: Target, get: typeof fetch): Promise<string | null> {
   const url = target === '--heartbeat' ? auditRuns :
-    target === '--schedule-heartbeat' ? scheduledRuns : appOrigin + target;
+    target === '--schedule-heartbeat' ? scheduledRuns : target === 'landing' ? 'https://pitcht.us/' : appOrigin + target;
   try {
     const response = await get(url, {
       method: 'GET', signal: AbortSignal.timeout(15_000),
       cache: 'no-store', redirect: 'error', credentials: 'omit',
     });
     const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-    if (target === '/' || target === '/pricing') {
+    if (target === '/' || target === '/pricing' || target === 'landing') {
       if (response.status !== 200) return target + ' returned HTTP ' + response.status;
       if (type !== 'text/html') return target + ' did not return HTML';
       return pageFailure(target, await response.text());
@@ -126,7 +127,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  if (mode === 'public') console.log('Interview and pricing pages passed. Database, storage, Anthropic and OpenAI health signals passed.');
+  if (mode === 'public') console.log('Landing, interview and pricing pages passed. Database, storage, Anthropic and OpenAI health signals passed.');
   else console.log(mode === '--heartbeat' ? 'Interview audit is current.' : 'The scheduled health check is current.');
 }
 

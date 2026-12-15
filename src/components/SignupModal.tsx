@@ -2,18 +2,20 @@
 
 import React, { useState, useEffect } from 'react';
 import { toast } from 'sonner';
+import { rememberDraft, type PracticeDraft } from '@/utils/practiceDraft';
 import { useAuth } from '@/context/AuthContext';
 import { trackEvent, AnalyticsEvents } from '@/utils/analytics';
 
 interface SignupModalProps {
   isOpen: boolean;
+  returnDraft?: PracticeDraft;
   onClose: () => void;
   onLogin: () => void;
   /** Called after signup succeeds — use to resume a pending flow (e.g. start session) */
   onSignupComplete?: () => void;
 }
 
-export default function SignupModal({ isOpen, onClose, onLogin, onSignupComplete }: SignupModalProps) {
+export default function SignupModal({ isOpen, returnDraft, onClose, onLogin, onSignupComplete }: SignupModalProps) {
   const { signUp, signInWithGoogle } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -84,7 +86,9 @@ export default function SignupModal({ isOpen, onClose, onLogin, onSignupComplete
 
   const handleGoogleSignIn = async () => {
     try {
+      rememberDraft(returnDraft);
       await signInWithGoogle();
+
       // OAuth will redirect, no need to close modal
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to sign in with Google');
@@ -125,7 +129,7 @@ export default function SignupModal({ isOpen, onClose, onLogin, onSignupComplete
 
         {/* Free session benefits */}
         <div className="mb-6 p-4 bg-white/5 border border-white/10 rounded-xl">
-          <p className="text-white/90 text-sm font-semibold mb-2">Your free trial includes:</p>
+          <p className="text-white/90 text-sm font-semibold mb-2">Your three free sessions include</p>
           <ul className="space-y-1.5 text-white/70 text-sm">
             <li className="flex items-center gap-2">
               <span className="text-green-400">✓</span> 3 full practice sessions

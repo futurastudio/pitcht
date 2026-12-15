@@ -14,6 +14,7 @@ import PaywallModal from '@/components/PaywallModal';
 
 interface Recording {
   id: string;
+  created_at?: string;
   video_url: string | null;
   transcript: string | null;
   duration: number | null;
@@ -93,6 +94,8 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
       setIsLoading(true);
       try {
         const data = await getSessionDetails(id);
+        if (data.user_id !== user.id) throw new Error('Unavailable session');
+        data.recordings?.sort((a: Recording, b: Recording) => Date.parse(a.created_at ?? '') - Date.parse(b.created_at ?? ''));
         setSession(data);
 
         // Auto-select first recording
@@ -224,6 +227,12 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
           </div>
         </div>
 
+        {selectedRecording && <Link
+          href={'/analysis?sessionId=' + encodeURIComponent(id) + '&take=' + encodeURIComponent(selectedRecording.id)}
+          className="mb-5 inline-flex text-sm font-medium text-sky-200 underline underline-offset-4">
+          Open full review and processing options for this take
+        </Link>}
+
         <div className="flex flex-col md:flex-row gap-4 md:gap-6">
           {/* Left Sidebar: Recording List (30%) */}
           <div className="w-full md:w-[30%] flex-shrink-0">
@@ -234,7 +243,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
               </h2>
 
               <div className="space-y-2 max-h-48 md:max-h-[calc(100vh-200px)] overflow-y-auto pr-2 custom-scrollbar">
-                {session.recordings.map((rec) => {
+                {session.recordings.map((rec, index) => {
                   const question = session.questions.find(q => q.id === rec.question_id);
                   return (
                     <button
@@ -252,7 +261,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                     >
                       <div className="flex items-start justify-between gap-2 mb-2">
                         <span className="text-[10px] text-white/50 font-semibold tracking-wider uppercase">
-                          Q{(question?.position || 0) + 1}
+                          Q{(question?.position || 0) + 1} · Take {session.recordings.slice(0, index + 1).filter(row => row.question_id === rec.question_id).length}
                         </span>
                         {rec.duration && (
                           <span className="text-[10px] text-white/60 font-mono bg-white/10 px-1.5 py-0.5 rounded">
@@ -413,7 +422,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                     <div>
                       <div className="flex justify-between text-xs mb-1 text-white/60">
                         <span>Clarity</span>
-                        <span>{selectedRecording.clarity_score || 0}%</span>
+                        <span>{selectedRecording.clarity_score == null ? '—' : selectedRecording.clarity_score + '%'}</span>
                       </div>
                       <div className="h-2 bg-white/10 rounded-full overflow-hidden">
                         <div
@@ -427,7 +436,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                     <div>
                       <div className="flex justify-between text-xs mb-1 text-white/60">
                         <span>Pacing</span>
-                        <span>{selectedRecording.pacing_score || 0}%</span>
+                        <span>{selectedRecording.pacing_score == null ? '—' : selectedRecording.pacing_score + '%'}</span>
                       </div>
                       <div className="h-2 bg-white/10 rounded-full overflow-hidden">
                         <div
@@ -488,13 +497,13 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                         (selectedRecording.words_per_minute || 0) >= 120 && (selectedRecording.words_per_minute || 0) <= 150 ? 'text-green-400' :
                         (selectedRecording.words_per_minute || 0) >= 100 && (selectedRecording.words_per_minute || 0) <= 170 ? 'text-yellow-400' :
                         (selectedRecording.words_per_minute || 0) > 0 ? 'text-red-400' : 'text-white'
-                      }`}>{selectedRecording.words_per_minute || 0}</div>
+                      }`}>{selectedRecording.words_per_minute ?? '—'}</div>
                       <div className="text-[10px] text-white/30 mt-0.5">ideal: 120–150</div>
                     </div>
                     <div className="bg-white/5 rounded-xl p-3">
                       <div className="text-[10px] text-white/50 uppercase tracking-wider mb-1">Filler Words</div>
-                      <div className="text-2xl font-bold text-yellow-300">{selectedRecording.filler_word_count || 0}</div>
-                      {selectedRecording.duration && selectedRecording.duration > 0 ? (
+                      <div className="text-2xl font-bold text-yellow-300">{selectedRecording.filler_word_count ?? '—'}</div>
+                      {selectedRecording.filler_word_count != null && selectedRecording.duration && selectedRecording.duration > 0 ? (
                         <div className="text-[10px] text-white/30 mt-0.5">
                           {((selectedRecording.filler_word_count || 0) / selectedRecording.duration * 60).toFixed(1)}/min
                         </div>
