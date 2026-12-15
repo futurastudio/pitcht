@@ -153,16 +153,16 @@ export async function saveRecording(
       transcript: transcript,
       duration: Math.round(duration),
       // Speech metrics (round to integers)
-      words_per_minute: metrics.wordsPerMinute ? Math.round(metrics.wordsPerMinute) : null,
-      filler_word_count: metrics.fillerWordCount ? Math.round(metrics.fillerWordCount) : null,
-      clarity_score: metrics.clarityScore ? Math.round(metrics.clarityScore) : null,
-      pacing_score: metrics.pacingScore ? Math.round(metrics.pacingScore) : null,
+      words_per_minute: metrics.wordsPerMinute != null ? Math.round(metrics.wordsPerMinute) : null,
+      filler_word_count: metrics.fillerWordCount != null ? Math.round(metrics.fillerWordCount) : null,
+      clarity_score: metrics.clarityScore != null ? Math.round(metrics.clarityScore) : null,
+      pacing_score: metrics.pacingScore != null ? Math.round(metrics.pacingScore) : null,
       // Video metrics (round to integers)
-      eye_contact_percentage: metrics.eyeContactPercentage ? Math.round(metrics.eyeContactPercentage) : null,
-      gaze_stability: metrics.gazeStability ? Math.round(metrics.gazeStability) : null,
+      eye_contact_percentage: metrics.eyeContactPercentage != null ? Math.round(metrics.eyeContactPercentage) : null,
+      gaze_stability: metrics.gazeStability != null ? Math.round(metrics.gazeStability) : null,
       dominant_emotion: metrics.dominantEmotion,
-      emotion_confidence: metrics.emotionConfidence ? Math.round(metrics.emotionConfidence) : null,
-      presence_score: metrics.presenceScore ? Math.round(metrics.presenceScore) : null,
+      emotion_confidence: metrics.emotionConfidence != null ? Math.round(metrics.emotionConfidence) : null,
+      presence_score: metrics.presenceScore != null ? Math.round(metrics.presenceScore) : null,
     })
     .select('id')
     .single();
@@ -237,7 +237,7 @@ export async function saveAnalysis(
  * @param sessionId - Session ID
  */
 export async function completeSession(sessionId: string): Promise<void> {
-  // Only complete sessions with a real recording, just like the unload beacon.
+  // Only complete sessions with a real recording.
   const { data: recorded, error: lookupError } = await supabase
     .from('recordings')
     .select('id')
@@ -248,21 +248,20 @@ export async function completeSession(sessionId: string): Promise<void> {
     throw new Error('Could not verify a saved recording for this session.');
   }
 
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('sessions')
-    .update({
-      status: 'completed',
-      completed_at: new Date().toISOString(),
-    })
+    .update({ status: 'completed', completed_at: new Date().toISOString() })
     .eq('id', sessionId)
-    .eq('status', 'in_progress');
-
-  if (error) {
-    console.error('Session completion error:', error);
-    throw new Error(`Failed to complete session: ${error.message}`);
+    .eq('status', 'in_progress')
+    .select('id')
+    .maybeSingle();
+  if (error) throw new Error('Could not save session completion.');
+  if (!data) {
+    // A retry after a dropped response can already be complete.
+    const { data: existing, error: readError } = await supabase.from('sessions')
+      .select('status').eq('id', sessionId).single();
+    if (readError || existing?.status !== 'completed') throw new Error('Cannot confirm completion.');
   }
-
-  console.log(`✅ Session marked as completed`);
 }
 
 /**

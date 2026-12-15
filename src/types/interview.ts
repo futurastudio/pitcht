@@ -17,6 +17,7 @@ export interface Question {
 }
 
 export interface SessionContext {
+  mode?: 'single' | 'mock';
   sessionType: SessionType;
   context: string; // Full job description, presentation topic, or sales scenario
   difficulty?: DifficultyLevel;
@@ -87,6 +88,8 @@ export interface CommunicationPatterns {
 }
 
 export interface FeedbackImprovement {
+  evidence?: string;
+  followUp?: string;
   area: string;
   detail: string;
   suggestion: string;

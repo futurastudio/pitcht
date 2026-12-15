@@ -1,0 +1,372 @@
+// Against a local production build compiled with NEXT_PUBLIC_SUPABASE_URL=https://fixture.supabase.co
+// and dummy keys only. Run node tests/browser/practice.mjs 3284 [--full].
+// The test blocks off-device requests and supplies its own canvas and tone.
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+const port = Number(process.argv[2] || 3284);
+assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
+const origin = 'http://127.0.0.1:' + port;
+const id = () => crypto.randomUUID();
+const owner = id(),
+  sessionId = id();
+const question = {
+  id: id(),
+  text: 'Tell me about a team project.',
+  type: 'behavioral',
+  difficulty: 3,
+};
+const user = {
+  id: owner,
+  email: 'fixture@example.invalid',
+  created_at: '2026-02-03',
+  app_metadata: { provider: 'email' },
+  user_metadata: {},
+  aud: 'authenticated',
+};
+const auth = {
+  user,
+  token_type: 'bearer',
+  access_token: 'test-only',
+  refresh_token: 'fixture',
+  expires_in: 3600,
+  expires_at: Math.floor(Date.now() / 1000) + 3600,
+};
+const db = { sessions: [], questions: [], recordings: [], analyses: [] };
+let count = 0,
+  completions = 0,
+  hiddenCompletions = 0,
+  observed = [],
+  errors = [];
+const populated = () =>
+  db.sessions.map((s) => ({
+    ...s,
+    questions: db.questions,
+    recordings: db.recordings.map((r) => ({
+      ...r,
+      analyses: db.analyses.filter((a) => a.recording_id === r.id),
+    })),
+  }));
+async function mock(route) {
+  const req = route.request(),
+    m = req.method(),
+    url = new URL(req.url()),
+    p = url.pathname;
+  const json = (obj, status = 200, headers = {}) =>
+    route.fulfill({
+      status,
+      json: obj,
+      headers: { 'Access-Control-Allow-Origin': '*', ...headers },
+    });
+  if (m === 'OPTIONS') return json({});
+  if (url.origin === origin && p.startsWith('/_vercel'))
+    return route.fulfill({ contentType: 'application/javascript', body: '' });
+  if (url.origin === origin && !p.startsWith('/api/')) return route.continue();
+  if (url.origin !== origin && url.hostname !== 'fixture.supabase.co')
+    return route.abort();
+  if (p.includes('/storage/'))
+    return json(
+      p.includes('/sign/')
+        ? { signedURL: '/object/sign/recordings/fixture' }
+        : { Key: 'fixture' },
+    );
+  if (p.includes('/auth/')) return json(user);
+  if (p.startsWith('/api/')) {
+    if (p.endsWith('generate-questions')) {
+      const body = req.postDataJSON();
+      observed.push(body);
+      return json({
+        questions:
+          body.mode === 'single'
+            ? [question]
+            : [
+                question,
+                { ...question, id: id(), text: 'Why here?' },
+                { ...question, id: id(), text: 'What next?' },
+              ],
+      });
+    }
+    if (p.endsWith('transcribe'))
+      return json({
+        transcript:
+          'I planned a student event. I made the checklist and asked three students to help.' +
+          (++count === 2 ? ' We filled every spot.' : ''),
+        duration: 8,
+      });
+    if (p.endsWith('generate-feedback')) {
+      const body = req.postDataJSON();
+      observed.push(body);
+      return json({
+        overallScore: 75,
+        summary: 'Your example was specific.',
+        strengths: [{ area: 'Clarity', detail: 'Clear example' }],
+        nextSteps: ['Try again'],
+        improvements: [
+          {
+            area: 'Ownership',
+            priority: 'high',
+            suggestion: 'Name your personal contribution.',
+            detail: 'Group work',
+            evidence: 'I made the checklist',
+            followUp: 'How did you choose the tasks for your checklist?',
+          },
+        ],
+      });
+    }
+    if (p.endsWith('complete-session')) hiddenCompletions++;
+    return json({});
+  }
+  if (p.includes('/rest/v1/')) {
+    const table = p.split('/').pop(),
+      params = url.searchParams,
+      object = (req.headers()['accept'] || '').includes('object');
+    const one = (data) => json(object ? (data[0] ?? null) : data);
+    if (m === 'HEAD')
+      return route.fulfill({
+        status: 200,
+        headers: {
+          'content-range': '*/0',
+          'access-control-expose-headers': 'content-range',
+          'access-control-allow-origin': '*',
+        },
+      });
+    if (m === 'GET') {
+      if (table === 'subscriptions') return one([]);
+      if (table === 'sessions') {
+        const rows = populated();
+        if (params.has('id')) return one(rows);
+        return one(
+          rows.map((r) => ({
+            ...r,
+            questions: [{ count: r.questions.length }],
+          })),
+        );
+      }
+      if (table === 'analyses')
+        return one(
+          db.analyses.filter(
+            (a) =>
+              !params.has('recording_id') ||
+              params.get('recording_id') === 'eq.' + a.recording_id,
+          ),
+        );
+      return one(db[table] || []);
+    }
+    const body = req.postDataJSON();
+    if (m === 'POST' && db[table]) {
+      const rows = [body]
+        .flat()
+        .map((item) => ({
+          id: table === 'sessions' ? sessionId : id(),
+          created_at: new Date().toISOString(),
+          ...item,
+        }));
+      db[table].push(...rows);
+      console.log(table, db[table].length);
+      return one(rows);
+    }
+    if (m === 'PATCH') {
+      const row = db[table].find((r) => 'eq.' + r.id === params.get('id'));
+      if (!row) throw Error('unknown row');
+      Object.assign(row, body);
+      if (table === 'sessions' && body.status === 'completed') completions++;
+      return one([row]);
+    }
+  }
+  return json({});
+}
+(async () => {
+  const browser = await chromium.launch({
+    channel: 'chrome',
+    headless: true,
+    args: [
+      '--use-fake-device-for-media-stream',
+      '--disable-background-networking',
+    ],
+  });
+  let page;
+  try {
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      serviceWorkers: 'block',
+    });
+    await ctx.route('**/*', mock);
+    page = await ctx.newPage();
+    page.setDefaultTimeout(10000);
+    page.on('pageerror', (e) => {
+      console.log('pageerror', e.message.slice(0, 150));
+      errors.push(e.message);
+    });
+    const btn = (name) => page.getByRole('button', { name }).last();
+    const click = async (name) => btn(name).click();
+    const expect = async (re) => page.getByText(re).first().waitFor();
+    const checkWidth = async () =>
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      );
+    await page.goto(origin);
+    await page.waitForTimeout(600);
+    await checkWidth();
+    await click(/^Practice one question/);
+    await click(/^Use a sample/);
+    await checkWidth();
+    await click(/^Continue/);
+    await expect(/3 free sessions included/);
+    console.log('guest setup passed');
+    await page.addInitScript((auth) => {
+      localStorage.setItem('sb-fixture-auth-token', JSON.stringify(auth));
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: async () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 640;
+          canvas.height = 360;
+          const draw = canvas.getContext('2d');
+          const data = draw.createImageData(640, 360);
+          const stream = canvas.captureStream(24);
+          const timer = setInterval(() => {
+            if (!stream.active) {
+              clearInterval(timer);
+              return;
+            }
+            for (let i = 0; i < data.data.length; i += 4) {
+              data.data[i] = Math.random() * 255;
+              data.data[i + 3] = 255;
+            }
+            draw.putImageData(data, 0, 0);
+          }, 40);
+          const sound = new AudioContext(),
+            node = sound.createMediaStreamDestination(),
+            wave = sound.createOscillator();
+          wave.connect(node);
+          wave.start();
+          stream.addTrack(node.stream.getAudioTracks()[0]);
+          return stream;
+        },
+      });
+    }, auth);
+    await page.setViewportSize({ width: 1380, height: 920 });
+    await page.reload();
+    await expect(/Your next interview/);
+    const date = new Date();
+    date.setDate(date.getDate() + 3);
+    await page.locator('#next-date').fill(date.toLocaleDateString('sv-SE'));
+    await page.waitForTimeout(350);
+    await page.reload();
+    await expect(/days until your interview/);
+
+    const record = async () => {
+      await click(/^Start recording$/);
+      await btn(/^Stop recording$/).waitFor();
+      await page.waitForTimeout(2100);
+      await click(/^Stop recording$/);
+    };
+    if (process.argv.includes('--full')) {
+      await click(/^Internship Interview/);
+      await click(/^Use a sample/);
+      await click(/^Start practice/);
+      await expect(/Preview camera and mic/);
+      assert.equal(await page.locator('video').count(), 0);
+      await click(/^Browse without recording/);
+      assert.equal(await page.locator('video').count(), 0);
+      await click(/^Set up camera and mic/);
+
+      await click(/Preview camera and mic/);
+      await record();
+      await expect(/Why here/);
+      assert.equal(observed[0].mode, 'mock');
+      assert.equal(db.questions.length, 3);
+      await btn(/^Start recording/).click();
+      await btn(/^Stop recording/).waitFor();
+      await page.waitForTimeout(2200);
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', {
+          value: true,
+          configurable: true,
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+        delete document.hidden;
+      });
+      await expect(/Preview camera and mic/);
+      await click(/Preview camera and mic/);
+      await expect(/Finish \(2\)/);
+      assert.equal(hiddenCompletions + completions, 0);
+      assert.equal(db.recordings.length, 2);
+      await expect(/Why here/);
+      await click(/^Next question/);
+      await expect(/What next/);
+      await click(/^Next question/);
+      await page.waitForURL(/analysis/);
+      await expect(/Your example was specific/);
+      assert.equal(completions, 1);
+      assert.equal(errors.length, 0);
+      console.log(
+        'PASS full mock, background capture interrupted, saved two answers, skipped last, one completion',
+      );
+    } else {
+      await click(/^Practice one question/);
+      await click(/^Use a sample/);
+      await page.locator('#experience').fill('a club project');
+      await click(/^Start practice/);
+      await expect(/Preview camera and mic/);
+      assert.equal(await page.locator('video').count(), 0);
+
+      await click(/Preview camera and mic/);
+      await record();
+      await expect(/Name your personal contribution/);
+      assert.equal(db.sessions.length, 1);
+      assert.equal(observed[0].mode, 'single');
+      assert.ok(observed[0].context.includes('a club project'));
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', {
+          value: true,
+          configurable: true,
+        });
+        document.dispatchEvent(new Event('visibilitychange'));
+        delete document.hidden;
+      });
+      await page.waitForTimeout(200);
+      assert.equal(hiddenCompletions + completions, 0);
+
+      await page.getByRole('link', { name: 'Save for later' }).click();
+      await page.getByRole('link', { name: 'Resume practice' }).click();
+      await expect(/Name your personal contribution/);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await click(/Retry same question/);
+      await record();
+      await expect(/Compare first/);
+      await click(/Compare first/);
+      await expect(/filled every spot/);
+      await expect(/Name your personal contribution/);
+      assert.ok(observed[2].context.includes('Earlier take'));
+      assert.equal(completions, 0);
+      await checkWidth();
+      await click(/Answer follow-up/);
+      await expect(/How did you choose/);
+      await record();
+      await expect(/Name your personal contribution/);
+      assert.equal(db.recordings.length, 3);
+      assert.equal(db.questions.length, 2);
+      assert.equal(db.recordings[0].question_id, db.recordings[1].question_id);
+      assert.notEqual(
+        db.recordings[1].question_id,
+        db.recordings[2].question_id,
+      );
+      await click(/Finish & review/);
+      await page.waitForURL(/analysis/);
+      await expect(/Your example was specific/);
+      assert.equal(db.sessions.length, 1);
+      assert.equal(completions, 1);
+      assert.equal(db.analyses.length, 3);
+      assert.equal(errors.length, 0);
+      console.log(
+        'PASS synthetic single, resume, retry, compare, adaptive follow-up, finish and review',
+      );
+    }
+  } catch (e) {
+    console.log(e.message.slice(0, 550));
+    process.exitCode = 1;
+  } finally {
+    await browser.close();
+  }
+})();

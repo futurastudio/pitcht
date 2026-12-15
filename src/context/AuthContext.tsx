@@ -1,5 +1,6 @@
 'use client';
 
+import { rememberDraft } from '@/utils/practiceDraft';
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
 import { apiFetch } from '@/utils/api';
 import { supabase } from '@/services/supabase';
@@ -125,6 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // Keep reads outside the auth lock and reject results for a previous user.
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') rememberDraft();
       const current = event === 'SIGNED_OUT' ? null : session?.user;
       if (!current && event !== 'SIGNED_OUT' && event !== 'INITIAL_SESSION') return;
       if (owner.current !== current?.id || event === 'SIGNED_OUT') {

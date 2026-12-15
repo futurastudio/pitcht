@@ -1,18 +1,20 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { rememberDraft, type PracticeDraft } from '@/utils/practiceDraft';
 import { useAuth } from '@/context/AuthContext';
 import { trackEvent, AnalyticsEvents } from '@/utils/analytics';
 
 interface LoginModalProps {
   isOpen: boolean;
+  returnDraft?: PracticeDraft;
   onClose: () => void;
   onSignup: () => void;
   /** Called after login succeeds — use to resume a pending flow (e.g. start session) */
   onLoginComplete?: () => void;
 }
 
-export default function LoginModal({ isOpen, onClose, onSignup, onLoginComplete }: LoginModalProps) {
+export default function LoginModal({ isOpen, returnDraft, onClose, onSignup, onLoginComplete }: LoginModalProps) {
   const { signInWithEmail, signInWithGoogle, sendPasswordReset } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -51,7 +53,9 @@ export default function LoginModal({ isOpen, onClose, onSignup, onLoginComplete 
 
   const handleGoogleSignIn = async () => {
     try {
+      rememberDraft(returnDraft);
       await signInWithGoogle();
+
       // OAuth will redirect, no need to close modal
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to sign in with Google');

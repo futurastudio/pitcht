@@ -112,6 +112,9 @@ test('one synthetic interview through History and playback', async ({ page, base
       throw new Error('Expected tailored questions');
     }
     await page.waitForURL('**/interview');
+    const preview = button(/^preview camera and mic$/i);
+    await expect(preview.or(page.locator('video').first()).first()).toBeVisible();
+    if (await preview.isVisible()) await preview.click();
     await expect(page.locator('video').first()).toBeVisible();
     await expect.poll(async () =>
       (await fixtureSession(client, identity, fixture))?.questions[0]?.count

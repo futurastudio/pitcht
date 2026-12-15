@@ -38,6 +38,7 @@ export default function HistoryPage() {
   const { user, loading } = useAuth();
   const [sessions, setSessions] = useState<Session[]>([]);
   const [progressData, setProgressData] = useState<RecordingMetric[]>([]);
+  const [historyError, setHistoryError] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [filter, setFilter] = useState<SessionType>('all');
   const [refreshCount, setRefreshCount] = useState(0);
@@ -55,11 +56,13 @@ export default function HistoryPage() {
     const fetchSessions = async () => {
       if (!user) return;
 
+      setHistoryError(false);
       setIsLoading(true);
       try {
         const data = await getUserSessions(user.id);
         setSessions(data as Session[]);
       } catch (error) {
+        setHistoryError(true);
         console.error('Error fetching sessions:', error);
       } finally {
         setIsLoading(false);
@@ -297,6 +300,10 @@ export default function HistoryPage() {
           <div className="text-center py-20">
             <div className="w-12 h-12 border-4 border-white/20 border-t-white rounded-full animate-spin mx-auto mb-4"></div>
             <p className="text-white/60">Loading sessions...</p>
+          </div>
+        ) : historyError ? (
+          <div role="alert" className="rounded-3xl bg-white/10 p-8 text-center text-white">
+            Couldn’t load your practice history. <button className="underline" onClick={() => window.location.reload()}>Try again</button>
           </div>
         ) : filteredSessions.length === 0 ? (
           <div className="text-center py-20 bg-white/5 rounded-3xl border border-white/10">

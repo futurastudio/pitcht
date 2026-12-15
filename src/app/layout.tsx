@@ -6,7 +6,6 @@ import { PublicAnalytics } from "@/components/PublicAnalytics";
 import { AuthProvider } from "@/context/AuthContext";
 import { InterviewProvider } from "@/context/InterviewContext";
 import { CameraProvider } from "@/context/CameraContext";
-import GlobalOnboarding from "@/components/GlobalOnboarding";
 import { Toaster } from "sonner";
 import { PostHogProvider } from "@/components/PostHogProvider";
 
@@ -50,9 +49,6 @@ export default function RootLayout({
                 <div className="relative z-10 w-full h-full">
                   {children}
                 </div>
-                {/* First-time onboarding overlay — mounted globally so it fires
-                    on whichever route a new signup lands on (not just `/`). */}
-                <GlobalOnboarding />
               </CameraProvider>
             </InterviewProvider>
           </AuthProvider>
