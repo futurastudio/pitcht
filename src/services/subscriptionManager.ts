@@ -5,11 +5,8 @@
 
 import { supabase } from './supabase';
 
-// Single source of truth for the free-tier session cap. Imported by
-// AuthContext (gating) and Header/settings UI (display). If you change
-// this, ensure no copy-paste literals remain via:
-//   grep -rn "TRIAL_SESSION_LIMIT\|/[ ]*1 sessions\|/[ ]*1 used" src/
-export const TRIAL_SESSION_LIMIT = 3;
+import { TRIAL_SESSION_LIMIT } from '@/utils/practiceLimits';
+export { TRIAL_SESSION_LIMIT };
 
 export interface SubscriptionCheckResult {
   allowed: boolean;
@@ -28,13 +25,14 @@ export interface SubscriptionCheckResult {
 export async function canUserStartSession(userId: string): Promise<SubscriptionCheckResult> {
   try {
     // Check if user has active premium subscription
-    const { data: subscription } = await supabase
+    const { data: subscription, error: activeError } = await supabase
       .from('subscriptions')
       .select('*')
       .eq('user_id', userId)
       .eq('status', 'active')
-      .single();
+      .maybeSingle();
 
+    if (activeError) throw activeError;
     if (subscription) {
       return {
         allowed: true,
@@ -48,13 +46,14 @@ export async function canUserStartSession(userId: string): Promise<SubscriptionC
 
     // Check if user has an active trial via the subscriptions table
     // (Stripe writes status='trialing' via webhook when trial_period_days is set)
-    const { data: trialSubscription } = await supabase
+    const { data: trialSubscription, error: trialError } = await supabase
       .from('subscriptions')
       .select('current_period_end')
       .eq('user_id', userId)
       .eq('status', 'trialing')
-      .single();
+      .maybeSingle();
 
+    if (trialError) throw trialError;
     if (trialSubscription) {
       return {
         allowed: true,
@@ -66,21 +65,22 @@ export async function canUserStartSession(userId: string): Promise<SubscriptionC
       };
     }
 
-    // Free trial: 1 completed session lifetime.
+    // Free usage counts completed sessions.
     // Only count completed sessions — an abandoned/in-progress session does not
     // consume the trial so users aren't permanently locked out by a refresh or crash.
-    const { count } = await supabase
+    const { count, error: usageError } = await supabase
       .from('sessions')
       .select('*', { count: 'exact', head: true })
       .eq('user_id', userId)
       .eq('status', 'completed');
 
-    const sessionsThisMonth = count || 0;
+    if (usageError || count === null) throw new Error('Session usage unavailable');
+    const sessionsThisMonth = count;
 
     if (sessionsThisMonth >= TRIAL_SESSION_LIMIT) {
       return {
         allowed: false,
-        reason: `Your free trial session has been used. Upgrade to Pro for unlimited practice.`,
+        reason: `You have used your free sessions. Upgrade to Pro for unlimited practice.`,
         isPremium: false,
         isTrialing: false,
         trialEndsAt: null,
@@ -99,7 +99,7 @@ export async function canUserStartSession(userId: string): Promise<SubscriptionC
     };
   } catch (error) {
     console.error('Error checking session limit:', error);
-    // Fail open - allow session but log error
+    // The server repeats this check before generation. Let it retry a transient read.
     return {
       allowed: true,
       isPremium: false,

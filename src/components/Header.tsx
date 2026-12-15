@@ -44,7 +44,7 @@ export default function Header() {
         />
       </Suspense>
 
-      <header className="absolute top-0 left-0 right-0 z-40 p-6">
+      <header className="absolute top-0 left-0 right-0 z-40 p-4 sm:p-6">
         <div className="flex justify-between items-center">
           {/* Logo */}
           <Link href="/" className="flex items-center gap-2 text-white font-bold text-xl">
@@ -79,7 +79,7 @@ export default function Header() {
             Pitcht
           </Link>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 sm:gap-4">
             {/* Upgrade CTA for free tier users */}
             {user && !subscriptionStatus.isPremium && (
               <Link
@@ -97,7 +97,7 @@ export default function Header() {
             {!user && (
               <button
                 onClick={() => setShowLogin(true)}
-                className="text-sm text-white/60 hover:text-white/90 transition-colors"
+                className="whitespace-nowrap text-sm text-white/80 hover:text-white/90 transition-colors"
               >
                 Log In
               </button>
@@ -183,7 +183,7 @@ export default function Header() {
           ) : (
             <button
               onClick={() => setShowSignup(true)}
-              className="px-4 py-2 bg-white/10 backdrop-blur-xl border border-white/20 rounded-full text-white hover:bg-white/20 transition-all text-sm font-medium"
+              className="whitespace-nowrap px-3 sm:px-4 py-2 bg-white/10 backdrop-blur-xl border border-white/20 rounded-full text-white hover:bg-white/20 transition-all text-sm font-medium"
             >
               Sign Up Free
             </button>

@@ -63,33 +63,28 @@ export default function OutcomePage({
 }) {
   const { token } = use(params);
   const searchParams = useSearchParams();
-  const responseParam = searchParams.get('response') as Outcome | null;
+  const responseParam = searchParams.get('response');
+  const response = OUTCOME_OPTIONS.find(({ value }) => value === responseParam)?.value;
+  return <OutcomeForm key={token + '/' + response} token={token} response={response} />;
+}
 
-  const [uiState, setUIState] = useState<UIState>({ kind: 'loading' });
+function OutcomeForm({ token, response }: { token: string; response?: Outcome }) {
+  const [uiState, setUIState] = useState<UIState>(response ? { kind: 'loading' } : { kind: 'choose' });
 
-  // On mount: if ?response= is a valid outcome, auto-submit immediately.
-  // Otherwise, show the choice screen.
   useEffect(() => {
-    const validOutcomes: Outcome[] = ['offer', 'next_round', 'rejected', 'no_response'];
-
-    if (responseParam && validOutcomes.includes(responseParam)) {
-      // Auto-submit — user already chose from the email link
-      void (async () => {
-        const result = await postOutcome(token, responseParam);
-        if (result.ok) {
-          setUIState({ kind: 'success', outcome: responseParam });
-        } else if (result.status === 404) {
-          setUIState({ kind: 'error_used' });
-        } else {
-          setUIState({ kind: 'error_server' });
-        }
-      })();
-    } else {
-      // No valid param — show the manual choice buttons
-      setUIState({ kind: 'choose' });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (!response) return;
+    let cancelled = false;
+    // An email link already contains a choice. Submit it once, after mount.
+    queueMicrotask(async () => {
+      if (cancelled) return;
+      const result = await postOutcome(token, response);
+      if (cancelled) return;
+      if (result.ok) setUIState({ kind: 'success', outcome: response });
+      else if (result.status === 404) setUIState({ kind: 'error_used' });
+      else setUIState({ kind: 'error_server' });
+    });
+    return () => { cancelled = true; };
+  }, [token, response]);
 
   // Manual submit when user taps a button on the choose screen
   async function handleChoose(outcome: Outcome) {

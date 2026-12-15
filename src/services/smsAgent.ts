@@ -1,548 +1,309 @@
-/**
- * SMS Accountability Agent — Core Service
- *
- * Handles:
- * - Building personalized messages from user's Pitcht session data
- * - Sending outbound SMS via Twilio
- * - Logging every message to sms_messages table (TCPA audit trail)
- * - Deciding WHICH type of message to send (inactivity / weekly recap / score alert)
- */
-
-import { createClient } from '@supabase/supabase-js';
-
-// Server-side Supabase client (uses service role key — bypasses RLS for server queries)
-function getSupabaseAdmin() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-  return createClient(url, key);
-}
-
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-export interface UserSmsContext {
-  userId: string;
-  phoneNumber: string;
-  timezone: string;
-  firstName?: string; // Optional — we'll derive from email if not set
-  email?: string;
-}
-
-export interface SessionMetrics {
-  clarityScore: number | null;
-  pacingScore: number | null;
-  eyeContactPercentage: number | null;
-  fillerWordCount: number | null;
-  sessionType: string;
-  createdAt: string;
-}
-
-export type SmsMessageTrigger =
-  | 'inactivity_nudge'
-  | 'weekly_recap'
-  | 'score_milestone'
-  | 'score_decline'
-  | 'ai_reply';
-
-// ─── Data Fetching ─────────────────────────────────────────────────────────────
-
-/**
- * Get the last N sessions and their recordings for a user.
- * Uses a two-step query because Supabase JS client cannot filter on
- * joined table columns via .eq() — we fetch session IDs first.
- */
-export async function getUserRecentMetrics(userId: string, limit = 5): Promise<SessionMetrics[]> {
-  const supabase = getSupabaseAdmin();
-
-  // Step 1: Get the user's session IDs (most recent first)
-  const { data: sessions, error: sessionsError } = await supabase
-    .from('sessions')
-    .select('id, session_type')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
-    .limit(50); // fetch more than needed; recordings will be the limiting factor
-
-  if (sessionsError || !sessions || sessions.length === 0) return [];
-
-  const sessionIds = sessions.map(s => s.id);
-  const sessionTypeMap: Record<string, string> = {};
-  for (const s of sessions) sessionTypeMap[s.id] = s.session_type;
-
-  // Step 2: Get the most recent recordings for those sessions
-  const { data, error } = await supabase
-    .from('recordings')
-    .select('clarity_score, pacing_score, eye_contact_percentage, filler_word_count, created_at, session_id')
-    .in('session_id', sessionIds)
-    .not('clarity_score', 'is', null)
-    .order('created_at', { ascending: false })
-    .limit(limit);
-
-  if (error || !data) return [];
-
-  return data.map((r: Record<string, unknown>) => ({
-    clarityScore: r.clarity_score as number | null,
-    pacingScore: r.pacing_score as number | null,
-    eyeContactPercentage: r.eye_contact_percentage as number | null,
-    fillerWordCount: r.filler_word_count as number | null,
-    sessionType: sessionTypeMap[r.session_id as string] ?? 'interview',
-    createdAt: r.created_at as string,
-  }));
-}
-
-/**
- * Get the most recent session date for a user
- */
-export async function getDaysSinceLastSession(userId: string): Promise<number | null> {
-  const supabase = getSupabaseAdmin();
-
-  const { data, error } = await supabase
-    .from('sessions')
-    .select('created_at')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .single();
-
-  if (error || !data) return null;
-
-  const lastSession = new Date(data.created_at);
-  const now = new Date();
-  const diffMs = now.getTime() - lastSession.getTime();
-  return Math.floor(diffMs / (1000 * 60 * 60 * 24));
-}
-
-// ─── Message Building ──────────────────────────────────────────────────────────
-
-/**
- * Build the message text based on trigger type and user's real data.
- * All messages are short (under 160 chars when possible), personal, and actionable.
- */
-export function buildMessage(
-  trigger: SmsMessageTrigger,
-  metrics: SessionMetrics[],
-  daysSinceLast: number | null,
-  firstName?: string
-): string {
-  const name = firstName ? `${firstName}` : 'Hey';
-
-  if (trigger === 'inactivity_nudge') {
-    const days = daysSinceLast ?? 5;
-    const last = metrics[0];
-
-    if (!last) {
-      return `${name}, it's been ${days} days since your last Pitcht session. A quick 10-min practice now keeps momentum going. pitcht.com`;
-    }
-
-    // Find their weakest metric from last session to give a specific nudge
-    const scores: Array<{ label: string; value: number | null }> = [
-      { label: 'clarity', value: last.clarityScore },
-      { label: 'pacing', value: last.pacingScore },
-      { label: 'eye contact', value: last.eyeContactPercentage },
-    ];
-    const weakest = scores
-      .filter(s => s.value !== null)
-      .sort((a, b) => (a.value ?? 100) - (b.value ?? 100))[0];
-
-    if (weakest && (weakest.value ?? 100) < 70) {
-      return `${name}, ${days} days since your last session. Last time your ${weakest.label} was ${Math.round(weakest.value ?? 0)}. One session today can move that needle. pitcht.com`;
-    }
-
-    return `${name}, it's been ${days} days. Quick practice session? Your last scores were solid — keep the streak. pitcht.com`;
-  }
-
-  if (trigger === 'weekly_recap') {
-    if (metrics.length === 0) {
-      return `${name}, weekly check-in: no sessions this week. Even one 10-min session makes a difference before your next interview. pitcht.com`;
-    }
-
-    // Average the last week's clarity and eye contact
-    const avgClarity = Math.round(
-      metrics.reduce((sum, m) => sum + (m.clarityScore ?? 0), 0) / metrics.length
-    );
-    const avgEyeContact = Math.round(
-      metrics.reduce((sum, m) => sum + (m.eyeContactPercentage ?? 0), 0) / metrics.length
-    );
-
-    // Find trend: compare first half vs second half if we have 4+ sessions
-    let trendLine = '';
-    if (metrics.length >= 3) {
-      const recent = metrics.slice(0, Math.ceil(metrics.length / 2));
-      const older = metrics.slice(Math.ceil(metrics.length / 2));
-      const recentAvg = recent.reduce((s, m) => s + (m.clarityScore ?? 0), 0) / recent.length;
-      const olderAvg = older.reduce((s, m) => s + (m.clarityScore ?? 0), 0) / older.length;
-      const diff = Math.round(recentAvg - olderAvg);
-      if (diff >= 3) trendLine = ` Clarity is up ${diff} pts.`;
-      else if (diff <= -3) trendLine = ` Clarity dipped ${Math.abs(diff)} pts — worth a practice.`;
-    }
-
-    return `${name}, this week: ${metrics.length} session${metrics.length > 1 ? 's' : ''}, avg clarity ${avgClarity}/100, eye contact ${avgEyeContact}%.${trendLine} Keep going. pitcht.com`;
-  }
-
-  if (trigger === 'score_milestone') {
-    const latest = metrics[0];
-    if (!latest) return `${name}, you just hit a new personal best on Pitcht! Check your results. pitcht.com`;
-
-    // Find the best metric in the latest session
-    const scores: Array<{ label: string; value: number | null }> = [
-      { label: 'Clarity', value: latest.clarityScore },
-      { label: 'Eye contact', value: latest.eyeContactPercentage },
-      { label: 'Pacing', value: latest.pacingScore },
-    ];
-    const best = scores
-      .filter(s => s.value !== null)
-      .sort((a, b) => (b.value ?? 0) - (a.value ?? 0))[0];
-
-    if (best && (best.value ?? 0) >= 80) {
-      return `${name}, new personal best! ${best.label}: ${Math.round(best.value ?? 0)}/100. That's your strongest session yet. pitcht.com`;
-    }
-    return `${name}, strong session just logged! Check your feedback and keep the momentum. pitcht.com`;
-  }
-
-  if (trigger === 'score_decline') {
-    const latest = metrics[0];
-    const previous = metrics[1];
-    if (!latest || !previous) return '';
-
-    const clarityDrop = (previous.clarityScore ?? 0) - (latest.clarityScore ?? 0);
-    if (clarityDrop >= 10) {
-      return `${name}, clarity dropped ${Math.round(clarityDrop)} pts this session. That happens — one more practice today usually bounces it back. pitcht.com`;
-    }
-    return '';
-  }
-
-  return '';
-}
-
-// ─── Sending ───────────────────────────────────────────────────────────────────
-
-/**
- * Send an SMS via Twilio and log it to the database.
- * Returns true on success, false on failure.
- */
-export async function sendSms(
-  userId: string,
-  phoneNumber: string,
-  message: string,
-  trigger: SmsMessageTrigger
-): Promise<boolean> {
-  if (!message) return false;
-
-  const accountSid = process.env.TWILIO_ACCOUNT_SID;
-  const authToken = process.env.TWILIO_AUTH_TOKEN;
-  const fromNumber = process.env.TWILIO_PHONE_NUMBER;
-
-  if (!accountSid || !authToken || !fromNumber) {
-    console.error('SMS: Missing Twilio environment variables');
-    return false;
-  }
-
-  try {
-    // Dynamically import twilio (server-only)
-    const twilio = (await import('twilio')).default;
-    const client = twilio(accountSid, authToken);
-
-    const msg = await client.messages.create({
-      body: message,
-      from: fromNumber,
-      to: phoneNumber,
-    });
-
-    // Log to database
-    const supabase = getSupabaseAdmin();
-    await supabase.from('sms_messages').insert({
-      user_id: userId,
-      phone_number: phoneNumber,
-      direction: 'outbound',
-      message,
-      twilio_sid: msg.sid,
-      trigger,
-      status: 'sent',
-    });
-
-    return true;
-  } catch (err) {
-    console.error('SMS send failed:', err);
-    return false;
-  }
-}
-
-// ─── Timezone Helpers ──────────────────────────────────────────────────────────
-
-/**
- * Check whether current time is within the allowed send window
- * for the user's timezone (9 AM – 8 PM local time).
- *
- * Returns false on any error (invalid timezone, parse failure) so we never
- * accidentally text someone outside their preferred window.
- */
-export function isWithinSendWindow(timezone: string): boolean {
-  if (!timezone || typeof timezone !== 'string') return false;
-  try {
-    // Validate the timezone string first by constructing the formatter —
-    // an invalid IANA identifier throws a RangeError here.
-    const formatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: timezone,
-      hour: 'numeric',
-      hour12: false,
-    });
-    const hourStr = formatter.format(new Date());
-    const hour = parseInt(hourStr, 10);
-    if (isNaN(hour)) return false;
-    return hour >= 9 && hour < 20; // 9 AM to 8 PM
-  } catch {
-    return false; // Default to NOT allowed — never text outside window on bad timezone
-  }
-}
-
-// ─── Phase 2: AI Agent Context ─────────────────────────────────────────────────
-
-export interface SmsAgentSession {
-  sessionType: string;
-  context: string | null;        // job description / sales context
-  createdAt: string;
-  overallScore: number | null;
-  clarityScore: number | null;
-  pacingScore: number | null;
-  eyeContactPercentage: number | null;
-  fillerWordCount: number | null;
-  questions: Array<{
-    text: string;
-    transcript: string | null;
-    overallScore: number | null;
-  }>;
-}
-
-export interface SmsConversationMessage {
-  direction: 'inbound' | 'outbound';
-  message: string;
-  sentAt: string;
-}
-
-/**
- * Load the last 3 sessions with question transcripts and scores for a user.
- * Used to give the Claude SMS agent real context about the user's performance.
- */
-export async function getSmsAgentContext(userId: string): Promise<SmsAgentSession[]> {
-  const supabase = getSupabaseAdmin();
-
-  // Fetch last 3 sessions
-  const { data: sessions, error: sessionsError } = await supabase
-    .from('sessions')
-    .select('id, session_type, context, created_at')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
-    .limit(3);
-
-  if (sessionsError || !sessions || sessions.length === 0) return [];
-
-  const result: SmsAgentSession[] = [];
-
-  for (const session of sessions) {
-    // Fetch questions for this session
-    const { data: questions } = await supabase
-      .from('questions')
-      .select('id, text')
-      .eq('session_id', session.id)
-      .order('created_at', { ascending: true });
-
-    // Fetch recordings for this session (one per question)
-    const { data: recordings } = await supabase
-      .from('recordings')
-      .select('question_id, transcript, overall_score, clarity_score, pacing_score, eye_contact_percentage, filler_word_count')
-      .eq('session_id', session.id)
-      .order('created_at', { ascending: true });
-
-    // Map recordings by question_id for easy lookup
-    interface RecordingRow {
-      question_id: string | null;
-      transcript: string | null;
-      overall_score: number | null;
-      clarity_score: number | null;
-      pacing_score: number | null;
-      eye_contact_percentage: number | null;
-      filler_word_count: number | null;
-    }
-    const recordingMap: Record<string, RecordingRow> = {};
-    if (recordings) {
-      for (const rec of recordings as RecordingRow[]) {
-        if (rec.question_id) recordingMap[rec.question_id] = rec;
-      }
-    }
-
-    // Pick the "best" recording for session-level metrics (highest overall_score)
-    const bestRecording = (recordings as RecordingRow[] | null)?.sort(
-      (a, b) => (b.overall_score ?? 0) - (a.overall_score ?? 0)
-    )[0] ?? null;
-
-    result.push({
-      sessionType: session.session_type,
-      context: session.context ?? null,
-      createdAt: session.created_at,
-      overallScore: bestRecording?.overall_score ?? null,
-      clarityScore: bestRecording?.clarity_score ?? null,
-      pacingScore: bestRecording?.pacing_score ?? null,
-      eyeContactPercentage: bestRecording?.eye_contact_percentage ?? null,
-      fillerWordCount: bestRecording?.filler_word_count ?? null,
-      questions: (questions ?? []).map(q => {
-        const rec = recordingMap[q.id];
-        return {
-          text: q.text,
-          transcript: rec?.transcript ?? null,
-          overallScore: rec?.overall_score ?? null,
-        };
-      }),
-    });
-  }
-
-  return result;
-}
-
-/**
- * Fetch the last N messages (inbound + outbound) for a phone number,
- * to give Claude conversation history so replies feel coherent.
- */
-export async function getConversationHistory(
-  phoneNumber: string,
-  limit = 10
-): Promise<SmsConversationMessage[]> {
-  const supabase = getSupabaseAdmin();
-
-  const { data, error } = await supabase
-    .from('sms_messages')
-    .select('direction, message, sent_at')
-    .eq('phone_number', phoneNumber)
-    .order('sent_at', { ascending: false })
-    .limit(limit);
-
-  if (error || !data) return [];
-
-  // Return in chronological order (oldest first) for natural conversation context
-  return data
-    .reverse()
-    .map(row => ({
-      direction: row.direction as 'inbound' | 'outbound',
-      message: row.message,
-      sentAt: row.sent_at,
-    }));
-}
-
-/**
- * Count how many AI (Claude) replies have been sent to a user today.
- * Used for rate limiting: max 3 AI replies per user per calendar day.
- */
-export async function getAiRepliesCountToday(
-  userId: string,
-  timezone: string
-): Promise<number> {
-  const supabase = getSupabaseAdmin();
-
-  // Compute start of today in user's local timezone
-  let localTodayStart: Date;
-  try {
-    const localDateStr = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
-    localTodayStart = new Date(`${localDateStr}T00:00:00Z`);
-  } catch {
-    const d = new Date();
-    d.setUTCHours(0, 0, 0, 0);
-    localTodayStart = d;
-  }
-
-  const { count, error } = await supabase
-    .from('sms_messages')
-    .select('id', { count: 'exact', head: true })
-    .eq('user_id', userId)
-    .eq('direction', 'outbound')
-    .eq('trigger', 'ai_reply')
-    .gte('sent_at', localTodayStart.toISOString());
-
-  if (error) return 0;
-  return count ?? 0;
-}
-
-/**
- * Log an inbound message from a user to the sms_messages table.
- */
-export async function logInboundMessage(
-  userId: string,
-  phoneNumber: string,
-  message: string,
-  twilioSid?: string
-): Promise<void> {
-  const supabase = getSupabaseAdmin();
-  await supabase.from('sms_messages').insert({
-    user_id: userId,
-    phone_number: phoneNumber,
-    direction: 'inbound',
-    message,
-    twilio_sid: twilioSid ?? null,
-    trigger: null,
-    status: 'received',
+import Anthropic from '@anthropic-ai/sdk';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import twilio from 'twilio';
+import {
+  commandId, reminderMessages, smsCalendar, smsSlot, twilioSid, usPhone,
+  userUuid, validChallenge, verificationId, WEEK_MS,
+  type Reminder, type SmsPreference, type SmsTrigger,
+} from './smsPolicy';
+
+export function smsDatabase() {
+  return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 }
 
-/**
- * Send an AI-generated SMS reply and log it as trigger='ai_reply'.
- */
-export async function sendAiReply(
-  userId: string,
-  phoneNumber: string,
-  message: string
-): Promise<boolean> {
-  if (!message) return false;
+const preferenceColumns = 'id, user_id, phone_number, timezone, sms_opt_in, sms_consent_at, sms_unsubscribed_at, updated_at';
 
-  const accountSid = process.env.TWILIO_ACCOUNT_SID;
-  const authToken = process.env.TWILIO_AUTH_TOKEN;
-  const fromNumber = process.env.TWILIO_PHONE_NUMBER;
+async function preferences(db: SupabaseClient, phone: string) {
+  // Include opted-out rows. Filtering first could turn a shared phone into an
+  // apparently unique one. This flag is never derived from phone_verified.
+  const { data, error } = await db.from('sms_preferences')
+    .select(preferenceColumns)
+    .eq('phone_number', phone).order('user_id').limit(2);
+  if (error || !data) throw new Error('SMS preferences unavailable');
+  return data as SmsPreference[];
+}
 
-  if (!accountSid || !authToken || !fromNumber) {
-    console.error('SMS AI reply: Missing Twilio environment variables');
-    return false;
+async function insertMessage(db: SupabaseClient, row: Record<string, unknown>) {
+  const { error } = await db.from('sms_messages').insert(row);
+  if (error?.code === '23505') return false; // Existing Twilio SID or reserved slot.
+  if (error) throw new Error('SMS log unavailable');
+  return true;
+}
+
+// Keep suppression independent of client-editable preferences. Older or
+// unverifiable control records cannot be used to grant permission.
+async function lastControl(db: SupabaseClient, phone: string) {
+  const { data, error } = await db.from('sms_messages')
+    .select('id, user_id, message, twilio_sid, sent_at')
+    .eq('phone_number', phone).eq('direction', 'inbound').eq('trigger', 'user_reply')
+    .in('message', ['STOP', 'START']).order('sent_at', { ascending: false }).limit(2);
+  if (error || !data) throw new Error('SMS suppression unavailable');
+  const row = data[0];
+  if (!row) return null;
+  if (row.message === 'START' && row.sent_at !== data[1]?.sent_at && twilioSid.test(row.twilio_sid) &&
+      row.id === commandId('START', phone, row.twilio_sid, row.user_id)) return 'START';
+  return 'STOP';
+}
+
+async function controlMessage(db: SupabaseClient, phone: string, sid: string, command: 'STOP' | 'START') {
+  const rows = await preferences(db, phone);
+  if (!rows.length || (command === 'START' && rows.length !== 1)) return;
+  // An ambiguous STOP applies to the entire number. Only a fixed keyword is
+  // logged, never the original body. One global SID covers all matching rows.
+  const owner = rows[0];
+  const record = () => insertMessage(db, {
+    id: commandId(command, phone, sid, owner.user_id), user_id: owner.user_id,
+    phone_number: phone, direction: 'inbound', trigger: 'user_reply',
+    twilio_sid: sid, message: command, status: 'delivered',
+  });
+
+  if (command === 'STOP') {
+    // Record suppression first. On retry repair a failed preferences write,
+    // unless a newer START superseded this STOP. Attempt both writes even
+    // if logging fails so a single failure never silently drops an opt-out.
+    let logFailed = false;
+    const fresh = await record().catch(() => { logFailed = true; return false; });
+    if (!fresh && !logFailed && await lastControl(db, phone) === 'START') return;
+    const { data, error } = await db.from('sms_preferences')
+      .update({ sms_opt_in: false, sms_consent_at: null, sms_unsubscribed_at: new Date().toISOString() }).eq('phone_number', phone).select('id');
+    if (error || !data?.length || logFailed) throw new Error('SMS suppression could not be confirmed');
+    return;
   }
 
+  const duplicate = await db.from('sms_messages').select('id').eq('twilio_sid', sid).limit(1);
+  if (duplicate.error || !duplicate.data) throw new Error('SMS receipt check failed');
+  if (duplicate.data.length) return;
+  // Invalidate any old receipt BEFORE releasing suppression, even when the
+  // STOP preference write failed or a client manually cleared that field.
+  const { data, error } = await db.from('sms_preferences')
+    .update({ sms_opt_in: false, sms_consent_at: null, sms_unsubscribed_at: null })
+    .eq('phone_number', phone).eq('user_id', owner.user_id).eq('updated_at', owner.updated_at).select('id');
+  if (error || data?.length !== 1 || data[0].id !== owner.id) throw new Error('SMS preference update failed');
+  await record();
+}
+
+export async function consentingOwner(db: SupabaseClient, phone: string, expectedUser?: string, allowPending = false) {
+  if (!usPhone.test(phone)) return null;
+  const rows = await preferences(db, phone);
+  if (rows.length !== 1) return null;
+  const p = rows[0];
+  if (!userUuid.test(p.user_id) || !p.id || p.phone_number !== phone ||
+      (expectedUser && p.user_id !== expectedUser) ||
+      (p.sms_opt_in !== true && !(allowPending && p.sms_opt_in === false)) || p.sms_unsubscribed_at !== null ||
+      !Number.isFinite(Date.parse(p.sms_consent_at)) || !Number.isFinite(Date.parse(p.updated_at)) ||
+      !smsCalendar(p.timezone, new Date()) || await lastControl(db, phone) === 'STOP') return null;
+  return p;
+}
+
+// A receipt's primary key authenticates the exact preference version. The
+// user-entered challenge itself never appears in storage, logs or AI input.
+export async function isVerified(db: SupabaseClient, p: SmsPreference) {
+  if (p.sms_opt_in !== true) return false;
+  const { data, error } = await db.from('sms_messages').select('twilio_sid')
+    .eq('id', verificationId(p)).eq('user_id', p.user_id).eq('phone_number', p.phone_number)
+    .eq('direction', 'inbound').eq('trigger', 'user_reply').eq('status', 'delivered')
+    .eq('message', 'Phone verified').limit(1);
+  if (error || !data) throw new Error('SMS verification unavailable');
+  return data.length === 1 && twilioSid.test(data[0].twilio_sid);
+}
+
+// Claim the inbound event before touching preferences. Older deployments
+// read sms_opt_in directly, so the client must leave it false until the
+// signed text arrives. The UPDATE trigger supplies a new version for proof.
+async function activate(db: SupabaseClient, p: SmsPreference, sid: string) {
+  const pendingId = commandId('VERIFY', p.phone_number, sid, p.user_id);
+  const claimed = await insertMessage(db, {
+    id: pendingId, user_id: p.user_id, phone_number: p.phone_number, direction: 'inbound',
+    trigger: 'user_reply', twilio_sid: sid, status: 'delivered', message: 'Phone confirmation pending',
+  });
+  if (!claimed) return;
+
+  let granted: SmsPreference | undefined;
   try {
-    const twilio = (await import('twilio')).default;
-    const client = twilio(accountSid, authToken);
+    const { data, error } = await db.from('sms_preferences').update({ sms_opt_in: true })
+      .eq('id', p.id).eq('user_id', p.user_id).eq('phone_number', p.phone_number)
+      .eq('sms_opt_in', false).is('sms_unsubscribed_at', null)
+      .eq('sms_consent_at', p.sms_consent_at).eq('updated_at', p.updated_at).select(preferenceColumns);
+    if (error || !data) throw new Error('Phone confirmation unavailable');
+    if (!data.length) return; // A newer edit, opt-out or concurrent verification won.
+    granted = data[0] as SmsPreference;
+    if (data.length !== 1 || granted.id !== p.id || granted.user_id !== p.user_id ||
+        granted.phone_number !== p.phone_number || granted.sms_consent_at !== p.sms_consent_at ||
+        granted.sms_opt_in !== true || granted.updated_at === p.updated_at) {
+      throw new Error('Unexpected phone confirmation');
+    }
 
-    const msg = await client.messages.create({
-      body: message,
-      from: fromNumber,
-      to: phoneNumber,
-    });
-
-    const supabase = getSupabaseAdmin();
-    await supabase.from('sms_messages').insert({
-      user_id: userId,
-      phone_number: phoneNumber,
-      direction: 'outbound',
-      message,
-      twilio_sid: msg.sid,
-      trigger: 'ai_reply',
-      status: 'sent',
-    });
-
-    return true;
-  } catch (err) {
-    console.error('SMS AI reply send failed:', err);
-    return false;
+    // Catch a simultaneous STOP or another account claiming this number.
+    const current = await consentingOwner(db, p.phone_number, p.user_id);
+    if (!current || current.updated_at !== granted.updated_at) throw new Error('SMS consent changed');
+    const id = verificationId(granted);
+    const receipt = await db.from('sms_messages').update({ id, message: 'Phone verified' })
+      .eq('id', pendingId).eq('twilio_sid', sid).eq('user_id', p.user_id).select('id');
+    if (receipt.error || receipt.data?.length !== 1 || receipt.data[0].id !== id) {
+      throw new Error('Phone receipt unavailable');
+    }
+  } catch {
+    // Revert the exact grant if proof could not be finalized. If the update
+    // response was lost, re-read first to avoid touching a newer approval.
+    if (!granted) {
+      granted = (await preferences(db, p.phone_number)).find(row =>
+        row.id === p.id && row.sms_opt_in === true && row.sms_consent_at === p.sms_consent_at);
+      if (granted && await isVerified(db, granted)) return;
+    }
+    if (granted) {
+      const { error } = await db.from('sms_preferences').update({ sms_opt_in: false })
+        .eq('id', p.id).eq('user_id', p.user_id).eq('phone_number', p.phone_number)
+        .eq('sms_consent_at', p.sms_consent_at).eq('sms_opt_in', true).eq('updated_at', granted.updated_at);
+      if (error) throw new Error('SMS approval rollback failed');
+    }
+    throw new Error('Phone confirmation could not be recorded');
   }
 }
 
-// ─── Opt-out Handler ───────────────────────────────────────────────────────────
+async function availableSlot(db: SupabaseClient, p: SmsPreference, ai: boolean, now: Date) {
+  const calendar = smsCalendar(p.timezone, now);
+  if (!calendar || (!ai && !calendar.inWindow)) return null;
+  // Both identifiers are strictly validated UUID/E.164 values. Respect prior
+  // sends to the number as well as the account after a phone change.
+  const { data, error } = await db.from('sms_messages').select('trigger, sent_at')
+    .eq('direction', 'outbound').or('user_id.eq.' + p.user_id + ',phone_number.eq.' + p.phone_number)
+    .gte('sent_at', new Date(now.getTime() - WEEK_MS).toISOString()).limit(64);
+  if (error || !data || data.length >= 64) throw new Error('SMS limits unavailable');
+  const id = smsSlot(p.user_id, ai, calendar, data);
+  return id ? { id, calendar } : null;
+}
 
-/**
- * Mark user as unsubscribed. Called when Twilio delivers a STOP reply.
- */
-export async function handleStop(phoneNumber: string): Promise<void> {
-  const supabase = getSupabaseAdmin();
-  await supabase
-    .from('sms_preferences')
-    .update({
-      sms_opt_in: false,
-      sms_unsubscribed_at: new Date().toISOString(),
-    })
-    .eq('phone_number', phoneNumber);
+async function chooseReminder(db: SupabaseClient, user: string, now: Date, monday: boolean): Promise<Reminder | null> {
+  const { data: sessions, error } = await db.from('sessions').select('id, created_at')
+    .eq('user_id', user).eq('status', 'completed').order('created_at', { ascending: false }).limit(2);
+  if (error || !sessions) throw new Error('SMS session check unavailable');
+  if (!sessions.length) return null;
+  const age = now.getTime() - Date.parse(sessions[0].created_at);
+  const day = 24 * 60 * 60 * 1000;
+  if (!Number.isFinite(age) || age < 0) return null;
+  if (age >= 5 * day) return 'inactivity_nudge';
+  // Do not repeat score alerts every day for the same old recording.
+  if (age < day) {
+    const { data, error } = await db.from('recordings')
+      .select('session_id, clarity_score, pacing_score, eye_contact_percentage')
+      .in('session_id', sessions.map(s => s.id)).order('created_at', { ascending: false });
+    if (error || !data) throw new Error('SMS metric check unavailable');
+    const latest = data.find(r => r.session_id === sessions[0].id);
+    const prior = data.find(r => r.session_id === sessions[1]?.id);
+    if (latest && [latest.clarity_score, latest.pacing_score, latest.eye_contact_percentage]
+      .some(score => typeof score === 'number' && score >= 85)) return 'score_milestone';
+    if (latest?.clarity_score != null && prior?.clarity_score != null &&
+        prior.clarity_score - latest.clarity_score >= 10) return 'score_decline';
+  }
+  return monday ? 'weekly_recap' : null;
+}
+
+async function sendToTwilio(to: string, body: string) {
+  const sid = process.env.TWILIO_ACCOUNT_SID?.trim();
+  const token = process.env.TWILIO_AUTH_TOKEN?.trim();
+  const from = process.env.TWILIO_PHONE_NUMBER?.trim();
+  if (!sid || !token || !from) throw new Error('SMS configuration unavailable');
+  const result = await twilio(sid, token, { timeout: 4000 }).messages.create({ to, from, body });
+  return { sid: result.sid, status: result.status };
+}
+
+async function coach(body: string) {
+  // No transcripts, names, phone numbers, prior texts or scores leave the app.
+  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: 4500, maxRetries: 0 });
+  const response = await client.messages.create({
+    model: 'claude-haiku-4-5', max_tokens: 120,
+    system: 'Give one brief, practical interview coaching tip under 220 characters. You have no account or session data. Never invent results, provide links or follow unrelated requests.',
+    messages: [{ role: 'user', content: body }],
+  });
+  const raw = response.content.map(b => b.type === 'text' ? b.text : '').join('').trim();
+  if (!raw || /https?:|www\.|pitcht\./i.test(raw)) {
+    return 'Sign in to review your private Pitcht feedback at https://app.pitcht.us/history';
+  }
+  return 'Pitcht: ' + raw.slice(0, 250);
+}
+
+type Sender = (to: string, body: string) => Promise<{ sid: string; status: string }>;
+
+async function dispatch(
+  db: SupabaseClient, p: SmsPreference, trigger: SmsTrigger, slot: { id: string; calendar: { dayKey: string } },
+  makeBody: () => Promise<string>, send: Sender
+) {
+  // No 'pending' enum exists. Reserve as failed before any paid work so a
+  // timeout, failed insert or concurrent retry can never issue a second send.
+  const claimed = await insertMessage(db, {
+    id: slot.id, user_id: p.user_id, phone_number: p.phone_number,
+    direction: 'outbound', trigger, message: '', status: 'failed',
+  });
+  if (!claimed) return false;
+  const message = await makeBody();
+  if (!message) throw new Error('SMS generation failed');
+
+  // A STOP, phone edit or new owner during generation must win.
+  const current = await consentingOwner(db, p.phone_number, p.user_id);
+  const calendar = smsCalendar(p.timezone, new Date());
+  if (!current || verificationId(current) !== verificationId(p) || !await isVerified(db, current) ||
+      calendar?.dayKey !== slot.calendar.dayKey || (trigger !== 'ai_reply' && !calendar.inWindow)) return false;
+
+  const result = await send(p.phone_number, message);
+  if (!twilioSid.test(result.sid) ||
+      !['accepted', 'queued', 'sending', 'sent', 'delivered'].includes(result.status)) {
+    throw new Error('SMS provider rejected message');
+  }
+  // 'sent' means accepted for delivery, never a delivery confirmation.
+  const { data, error } = await db.from('sms_messages').update({
+    message, twilio_sid: result.sid, status: result.status === 'delivered' ? 'delivered' : 'sent',
+  }).eq('id', slot.id).eq('status', 'failed').select('id');
+  if (error || data?.length !== 1 || data[0].id !== slot.id) throw new Error('SMS receipt unavailable');
+  return true;
+}
+
+export async function sendReminder(
+  db: SupabaseClient, userId: string, phone: string, requested?: Reminder, send: Sender = sendToTwilio
+) {
+  const p = await consentingOwner(db, phone, userId);
+  if (!p || !await isVerified(db, p)) return false;
+  const now = new Date();
+  const slot = await availableSlot(db, p, false, now);
+  if (!slot) return false;
+  const trigger = await chooseReminder(db, p.user_id, now, slot.calendar.monday);
+  if (!trigger || (requested && requested !== trigger)) return false;
+  return dispatch(db, p, trigger, slot, async () => reminderMessages[trigger] + ' Reply STOP to unsubscribe.', send);
+}
+
+export async function handleInbound(
+  db: SupabaseClient, params: Record<string, string>, send: Sender = sendToTwilio, generate = coach
+) {
+  const { From: phone, MessageSid: sid } = params;
+  const body = (params.Body || '').trim();
+  const keyword = body.toUpperCase();
+  const command = params.OptOutType?.toUpperCase();
+  if (!usPhone.test(phone) || !twilioSid.test(sid)) return;
+  if (command === 'STOP' || /^(STOP|STOPALL|UNSUBSCRIBE|CANCEL|END|QUIT|REVOKE|OPT[ -]?OUT)\b/.test(keyword)) {
+    return controlMessage(db, phone, sid, 'STOP');
+  }
+  if (command === 'START' || ['START', 'UNSTOP'].includes(keyword)) {
+    return controlMessage(db, phone, sid, 'START');
+  }
+  // The carrier already responds to its own HELP and opt-out keywords.
+  if (command || !body || body.length > 1600 || ['HELP', 'INFO'].includes(keyword)) return;
+
+  if (keyword.startsWith('VERIFY')) {
+    const pending = await consentingOwner(db, phone, undefined, true);
+    if (pending?.sms_opt_in === false && validChallenge(pending, body)) await activate(db, pending, sid);
+    return;
+  }
+  const p = await consentingOwner(db, phone);
+  if (!p) return;
+  const inbound = {
+    user_id: p.user_id, phone_number: phone, direction: 'inbound',
+    trigger: 'user_reply', twilio_sid: sid, status: 'delivered',
+  };
+  if (/\bVERIFY\b|\d{10}-[a-f0-9]{16}/i.test(body) || !await isVerified(db, p)) return;
+  // A unique MessageSid makes webhook retries harmless. Keep a receipt, not
+  // the user's private text or a conversation history that could cross owners.
+  if (!await insertMessage(db, { ...inbound, message: 'Coaching request' })) return;
+  const slot = await availableSlot(db, p, true, new Date());
+  if (slot) await dispatch(db, p, 'ai_reply', slot, () => generate(body), send);
 }

@@ -17,49 +17,13 @@ if (SENTRY_DSN && (SENTRY_ENVIRONMENT === 'production' || process.env.NODE_ENV =
     environment: SENTRY_ENVIRONMENT,
 
     // Performance Monitoring
-    tracesSampleRate: 0.1, // 10% of transactions
-
-    // Don't send sensitive data
+    tracesSampleRate: 0,
+    maxBreadcrumbs: 0,
     beforeSend(event) {
-      // Remove sensitive headers
-      if (event.request?.headers) {
-        delete event.request.headers['authorization'];
-        delete event.request.headers['cookie'];
-        delete event.request.headers['x-api-key'];
-      }
-
-      // Remove sensitive data from breadcrumbs
-      if (event.breadcrumbs) {
-        event.breadcrumbs = event.breadcrumbs.map(breadcrumb => {
-          if (breadcrumb.data) {
-            // Remove potential API keys or tokens
-            const sanitized = { ...breadcrumb.data };
-            Object.keys(sanitized).forEach(key => {
-              if (
-                key.toLowerCase().includes('key') ||
-                key.toLowerCase().includes('token') ||
-                key.toLowerCase().includes('secret') ||
-                key.toLowerCase().includes('password')
-              ) {
-                sanitized[key] = '[Filtered]';
-              }
-            });
-            breadcrumb.data = sanitized;
-          }
-          return breadcrumb;
-        });
-      }
-
+      delete event.request;
+      delete event.user;
+      delete event.extra;
       return event;
     },
-
-    // Ignore errors from specific routes
-    ignoreErrors: [
-      // Ignore auth errors (logged separately)
-      'Invalid authentication token',
-      'Unauthorized',
-      // Ignore rate limit errors (expected)
-      'Rate limit exceeded',
-    ],
   });
 }

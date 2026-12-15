@@ -22,7 +22,7 @@ setInterval(() => {
             delete store[key];
         }
     });
-}, 60 * 60 * 1000);
+}, 60 * 60 * 1000).unref?.();
 
 export const RateLimitPresets = {
     // AI endpoints (expensive) - PROTECT YOUR WALLET

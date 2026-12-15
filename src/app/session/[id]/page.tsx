@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { use } from 'react';
 import { useRouter } from 'next/navigation';
-import { Briefcase, TrendingUp, Target, Sparkles, BarChart3, BookOpen, Lightbulb, ListChecks, type LucideIcon } from 'lucide-react';
+import { Briefcase, GraduationCap, TrendingUp, Target, Sparkles, BarChart3, BookOpen, Lightbulb, ListChecks, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useInterview } from '@/context/InterviewContext';
 import { getSessionDetails, getVideoUrl } from '@/services/sessionManager';
@@ -111,19 +111,21 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
 
   // Load video when recording selected
   useEffect(() => {
+    let cancelled = false;
     const loadVideo = async () => {
-      if (selectedRecording && selectedRecording.video_url) {
+      if (user && selectedRecording?.video_url?.startsWith(user.id + '/')) {
         try {
           const signedUrl = await getVideoUrl(selectedRecording.video_url);
-          setVideoSrc(signedUrl);
+          if (!cancelled) setVideoSrc(signedUrl);
         } catch (error) {
           console.error('Failed to load video:', error);
         }
       }
     };
 
-    loadVideo();
-  }, [selectedRecording]);
+    void loadVideo();
+    return () => { cancelled = true; };
+  }, [selectedRecording, user]);
 
   if (loading || isLoading || !user) {
     return (
@@ -157,14 +159,14 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
   };
 
   return (
-    <main className="min-h-screen text-white p-8 pb-24 relative">
+    <main className="min-h-screen text-white px-4 pt-6 sm:px-8 sm:pt-8 pb-24 relative [overflow-wrap:anywhere]">
       {/* Background Gradient Overlay */}
       <div className="absolute inset-0 bg-black/80 backdrop-blur-md -z-10" />
 
       <div className="max-w-7xl mx-auto relative z-10">
-        <header className="flex justify-between items-center mb-8">
+        <header className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between sm:items-center mb-6 sm:mb-8">
           <div>
-            <h1 className="text-4xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-white to-white/60">
+            <h1 className="text-3xl sm:text-4xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-white to-white/60">
               Session Details
             </h1>
             <p className="text-white/60 text-sm mt-2">
@@ -188,13 +190,14 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
         </header>
 
         {/* Session Info */}
-        <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-2xl p-6 mb-6">
-          <div className="flex items-center justify-between mb-4">
+        <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-2xl p-4 sm:p-6 mb-6">
+          <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between sm:mb-4">
             <div>
               <h2 className="text-xl font-bold text-white mb-1 inline-flex items-center gap-2">
                 {(() => {
                   const map: Record<string, { Icon: LucideIcon; label: string }> = {
                     'job-interview': { Icon: Briefcase, label: 'Job Interview' },
+                    'internship-interview': { Icon: GraduationCap, label: 'Internship Interview' },
                     'sales-pitch': { Icon: TrendingUp, label: 'Sales Pitch' },
                     'presentation': { Icon: Target, label: 'Presentation' },
                   };
@@ -221,22 +224,26 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
           </div>
         </div>
 
-        <div className="flex gap-6">
+        <div className="flex flex-col md:flex-row gap-4 md:gap-6">
           {/* Left Sidebar: Recording List (30%) */}
-          <div className="w-[30%] flex-shrink-0">
-            <div className="bg-white/8 backdrop-blur-2xl border border-white/15 shadow-2xl rounded-2xl p-5 sticky top-6">
+          <div className="w-full md:w-[30%] flex-shrink-0">
+            <div className="bg-white/8 backdrop-blur-2xl border border-white/15 shadow-2xl rounded-2xl p-4 sm:p-5 md:sticky md:top-6">
               <h2 className="text-lg font-semibold text-white/90 mb-4 flex items-center gap-2">
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
                 Recordings
               </h2>
 
-              <div className="space-y-2 max-h-[calc(100vh-200px)] overflow-y-auto pr-2 custom-scrollbar">
-                {session.recordings.map((rec, idx) => {
+              <div className="space-y-2 max-h-48 md:max-h-[calc(100vh-200px)] overflow-y-auto pr-2 custom-scrollbar">
+                {session.recordings.map((rec) => {
                   const question = session.questions.find(q => q.id === rec.question_id);
                   return (
                     <button
                       key={rec.id}
-                      onClick={() => setSelectedRecording(rec)}
+                      onClick={() => {
+                        if (rec === selectedRecording) return;
+                        setVideoSrc(null);
+                        setSelectedRecording(rec);
+                      }}
                       className={`w-full text-left p-3.5 rounded-xl border transition-all duration-200 group ${
                         selectedRecording?.id === rec.id
                           ? 'bg-white/15 border-white/30 shadow-lg ring-1 ring-white/20'
@@ -277,7 +284,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
           </div>
 
           {/* Right Area: Analysis View (70%) */}
-          <div className="flex-1 space-y-6">
+          <div className="min-w-0 flex-1 space-y-4 sm:space-y-6">
 
             {/* Question Being Reviewed */}
             {selectedRecording && (
@@ -289,9 +296,9 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
 
             {/* Analysis Metrics */}
             {selectedRecording && (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
                 {/* AI Feedback Card */}
-                <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-3xl p-6">
+                <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-3xl p-4 sm:p-6">
                   <h3 className="text-lg font-semibold mb-4 text-white/90 flex items-center gap-2">
                     <Sparkles className="w-4 h-4" strokeWidth={1.75} /> AI Coach Feedback
                   </h3>
@@ -340,7 +347,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                             { label: 'Comms', score: selectedRecording.analyses[0].communication_score },
                             { label: 'Delivery', score: selectedRecording.analyses[0].delivery_score },
                           ].map(({ label, score }) => score !== undefined ? (
-                            <div key={label} className="bg-white/5 rounded-xl p-3 text-center">
+                            <div key={label} className="bg-white/5 rounded-xl px-1 py-3 sm:px-3 text-center">
                               <div className="text-[10px] text-white/40 uppercase tracking-wide mb-1">{label}</div>
                               <div className={`text-xl font-bold ${
                                 score >= 70 ? 'text-green-400' :
@@ -390,7 +397,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                 </div>
 
                 {/* Performance Metrics Card */}
-                <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-3xl p-6 space-y-5">
+                <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-3xl p-4 sm:p-6 space-y-5">
                   <h3 className="text-lg font-semibold mb-2 text-white/90 flex items-center gap-2">
                     <BarChart3 className="w-4 h-4" strokeWidth={1.75} /> Performance Metrics
                   </h3>
@@ -525,7 +532,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
               <div className="space-y-6 mt-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
                 {/* Communication Patterns Card */}
                 {selectedRecording.analyses[0].communication_patterns && (
-                  <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-3xl p-6">
+                  <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-3xl p-4 sm:p-6">
                     <h3 className="text-lg font-semibold mb-4 text-white/90 flex items-center gap-2">
                       <Target className="w-4 h-4" strokeWidth={1.75} /> Communication Analysis
                     </h3>
@@ -559,7 +566,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                 )}
 
                 {/* Detailed Improvements with Framework Examples */}
-                <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-3xl p-6">
+                <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-3xl p-4 sm:p-6">
                   <h3 className="text-lg font-semibold mb-4 text-white/90 flex items-center gap-2">
                     <BookOpen className="w-4 h-4" strokeWidth={1.75} /> Coaching Framework Examples
                   </h3>

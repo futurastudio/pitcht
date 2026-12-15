@@ -1,10 +1,11 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
+import { apiFetch } from '@/utils/api';
 import { supabase } from '@/services/supabase';
 import { convertAnonymousToRealAccount } from '@/services/auth';
 import { TRIAL_SESSION_LIMIT } from '@/services/subscriptionManager';
-import { identifyUser, trackEvent, AnalyticsEvents } from '@/utils/analytics';
+import { identifyUser, trackEvent, AnalyticsEvents, resetUser } from '@/utils/analytics';
 import type { User } from '@supabase/supabase-js';
 
 interface SubscriptionStatus {
@@ -21,7 +22,7 @@ interface AuthContextType {
   subscriptionStatus: SubscriptionStatus;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
-  signUp: (email: string, password: string) => Promise<void>;
+  signUp: (email: string, password: string) => Promise<'signed-in' | 'confirm-email'>;
   signOut: () => Promise<void>;
   /** Sends a password reset email. The link in the email will route the user
    *  to `/auth/reset-password` where they can set a new password. */
@@ -37,73 +38,24 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
-  const [subscriptionStatus, setSubscriptionStatus] = useState<SubscriptionStatus>({
+  const owner = useRef<string | undefined>(undefined);
+  const requestId = useRef(0);
+  const [plan, setPlan] = useState<SubscriptionStatus & { owner: string }>();
+  const subscriptionStatus = plan && plan.owner === user?.id ? plan : {
     isPremium: false,
     isTrialing: false,
     trialEndsAt: null,
     sessionsThisMonth: 0,
     canStartSession: true,
-  });
+  };
 
-  // Initialize auth state
-  useEffect(() => {
-    // Check active sessions and set initial state
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ?? null);
-      setLoading(false);
-    });
-
-    // Listen for auth changes.
-    // We explicitly handle each event type to avoid spurious logouts:
-    // - SIGNED_IN / INITIAL_SESSION: user authenticated, set user
-    // - SIGNED_OUT: user explicitly signed out, clear user
-    // - TOKEN_REFRESHED: session renewed silently — update user but NEVER clear it
-    //   (a failed refresh fires SIGNED_OUT separately, not TOKEN_REFRESHED)
-    // - PASSWORD_RECOVERY / USER_UPDATED: update user object
-    // Ignoring unknown events prevents a Supabase internal event from
-    // unexpectedly logging the user out (e.g. on return from Stripe checkout).
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
-      console.log('[auth] onAuthStateChange:', event, session?.user?.id ?? 'no user');
-
-      if (event === 'SIGNED_OUT') {
-        setUser(null);
-        setSubscriptionStatus({
-          isPremium: false,
-          isTrialing: false,
-          trialEndsAt: null,
-          sessionsThisMonth: 0,
-          canStartSession: true,
-        });
-        trackEvent(AnalyticsEvents.LOGOUT);
-      } else if (session?.user) {
-        // SIGNED_IN, INITIAL_SESSION, TOKEN_REFRESHED, USER_UPDATED, PASSWORD_RECOVERY
-        setUser(session.user);
-        identifyUser(session.user.id, { email: session.user.email });
-        // On explicit sign-in or initial session load, immediately fetch the real
-        // subscription state from DB using the user ID we have right now —
-        // before setUser()'s async state update propagates to refreshSubscriptionStatus().
-        if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
-          refreshSubscriptionStatus(session.user.id);
-        }
-        if (event === 'SIGNED_IN') {
-          trackEvent(AnalyticsEvents.LOGIN_COMPLETED, { method: 'email' });
-        }
-      }
-      // If TOKEN_REFRESHED but session is somehow null, do NOT clear user.
-      // This prevents a mid-flight token refresh from logging the user out visually.
-    });
-
-    return () => subscription.unsubscribe();
-  }, []);
-
-  // Accept an optional explicit userId so this can be called from onAuthStateChange
-  // before the setUser() state update has propagated (React state is async).
-  const refreshSubscriptionStatus = async (forUserId?: string) => {
-    const uid = forUserId ?? user?.id;
-    if (!uid) return;
-
+  const refreshSubscriptionStatus = useCallback(async (forUserId?: string) => {
+    const uid = forUserId ?? owner.current;
+    if (!uid || uid !== owner.current) return;
+    const current = ++requestId.current;
+    const setSubscriptionStatus = (value: SubscriptionStatus) => {
+      if (uid === owner.current && current === requestId.current) setPlan({ ...value, owner: uid });
+    };
     try {
       // Check for active OR trialing premium subscription
       const { data: subscriptions, error } = await supabase
@@ -168,22 +120,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       console.error('Error fetching subscription status:', error);
     }
-  };
+  }, []);
 
-  // Update subscription status when user changes
   useEffect(() => {
-    if (user) {
-      refreshSubscriptionStatus();
-    } else {
-      setSubscriptionStatus({
-        isPremium: false,
-        isTrialing: false,
-        trialEndsAt: null,
-        sessionsThisMonth: 0,
-        canStartSession: true,
-      });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Keep reads outside the auth lock and reject results for a previous user.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      const current = event === 'SIGNED_OUT' ? null : session?.user;
+      if (!current && event !== 'SIGNED_OUT' && event !== 'INITIAL_SESSION') return;
+      if (owner.current !== current?.id || event === 'SIGNED_OUT') {
+        requestId.current++;
+        if (owner.current) resetUser();
+        setPlan(undefined);
+        owner.current = current?.id;
+      }
+      setUser(current ?? null);
+      setLoading(false);
+      if (current) {
+        identifyUser(current.id);
+        if (event === 'SIGNED_IN') trackEvent(AnalyticsEvents.LOGIN_COMPLETED);
+        setTimeout(() => void refreshSubscriptionStatus(current.id), 0);
+      }
+    });
+    return () => {
+      owner.current = undefined;
+      requestId.current++;
+      subscription.unsubscribe();
+    };
+  }, [refreshSubscriptionStatus]);
+
+  // Email confirmations and Google signups both pass through this event
+  // path. Run outside the auth callback and never block a successful login.
+  useEffect(() => {
+    if (!user?.email_confirmed_at || user.is_anonymous || user.app_metadata?.pitcht_audit_run ||
+        !Number.isFinite(Date.parse(user.created_at)) || Date.now() - Date.parse(user.created_at) > 3600_000) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const notify = async (attempt: number) => {
+      if (stopped || owner.current !== user.id) return;
+      const response = await apiFetch('/api/notify-signup', { method: 'POST' }).catch(() => null);
+      if (!stopped && attempt < 2 && (!response || response.status >= 500 || response.status === 429)) {
+        timer = setTimeout(() => void notify(attempt + 1), attempt ? 10_000 : 2000);
+      }
+    };
+    timer = setTimeout(() => void notify(0), 0);
+    return () => { stopped = true; clearTimeout(timer); };
   }, [user]);
 
   const signInWithEmail = async (email: string, password: string) => {
@@ -207,19 +187,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error) throw error;
   };
 
-async function sendSignupNotification(userId: string, email: string, signupMethod: 'email' | 'google') {
-  try {
-    await fetch('/api/notify-signup', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, email, signupMethod }),
-    });
-  } catch (err) {
-    // Silent fail — don't block signup on notification error
-    console.error('[auth] Signup notification failed:', err);
-  }
-}
-
   const signUp = async (email: string, password: string) => {
     const { data, error } = await supabase.auth.signUp({
       email,
@@ -227,6 +194,10 @@ async function sendSignupNotification(userId: string, email: string, signupMetho
     });
 
     if (error) throw error;
+
+    // Confirmation-required and duplicate signups can both have a user
+    // object without a session. Neither is an authenticated account.
+    if (!data.session || !data.user) return 'confirm-email' as const;
 
     // If there was an anonymous user, convert their data
     const anonymousUserId = localStorage.getItem('pitcht_anonymous_user_id');
@@ -242,12 +213,8 @@ async function sendSignupNotification(userId: string, email: string, signupMetho
 
     setUser(data.user);
 
-    // Notify on new signup
-    if (data.user?.id && data.user?.email) {
-      await sendSignupNotification(data.user.id, data.user.email, 'email');
-      identifyUser(data.user.id, { email: data.user.email, signup_method: 'email' });
-      trackEvent(AnalyticsEvents.SIGNUP_COMPLETED, { method: 'email' });
-    }
+    trackEvent(AnalyticsEvents.SIGNUP_COMPLETED, { method: 'email' });
+    return 'signed-in' as const;
   };
 
   const signOut = async () => {

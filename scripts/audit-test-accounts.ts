@@ -1,127 +1,122 @@
-/**
- * Rotating pool of 5 audit test accounts.
- *
- * Why pooled: the /api/generate-questions route is rate-limited to 10/hr/user.
- * With 5 accounts rotating, the audit can run 50 times/hr before hitting a cap.
- *
- * Accounts are flagged as internal so they don't pollute analytics.
- *
- * Usage:
- *   - bootstrapAccounts() — run ONCE from a dev machine to provision the 5 accounts
- *   - pickAccount(runIndex) — called by the audit script, round-robins
- *   - resetAccount(email)  — wipes sessions for that account so next run is clean
+/** One randomly tagged synthetic identity per interview. No password pool,
+ * email search, customer reset command, subscription updates, or global wipes.
  */
-
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-const SERVICE_ROLE = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const POOL_PASSWORD = process.env.AUDIT_TEST_ACCOUNT_PASSWORD!;
-
-if (!SUPABASE_URL || !SERVICE_ROLE) {
-  throw new Error('Audit: missing Supabase envs (NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)');
-}
-
-const POOL_SIZE = 5;
+import { randomBytes, randomUUID } from 'node:crypto';
+import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
+import type { Fixture } from './audit-fixtures';
 
 export interface AuditAccount {
+  runId: string;
   email: string;
   password: string;
-  userId?: string;
+  userId: string;
 }
 
-export function poolEmails(): string[] {
-  return Array.from({ length: POOL_SIZE }, (_, i) => `audit-e2e-${i + 1}@pitcht.test`);
-}
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 
-export function pickAccount(runIndex: number): AuditAccount {
-  if (!POOL_PASSWORD) {
-    throw new Error('AUDIT_TEST_ACCOUNT_PASSWORD not set');
+export function auditAdmin(): SupabaseClient {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (process.env.PITCHT_AUDIT_ENABLED !== 'true' || !key || !url || !/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(url)) {
+    throw new Error('Interview audit requires explicit opt-in and Supabase configuration.');
   }
-  const emails = poolEmails();
-  return {
-    email: emails[runIndex % POOL_SIZE],
-    password: POOL_PASSWORD,
-  };
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
-function admin(): SupabaseClient {
-  return createClient(SUPABASE_URL, SERVICE_ROLE, {
-    auth: { persistSession: false, autoRefreshToken: false },
+export function verifyIdentity(
+  user: Pick<User, 'email' | 'id' | 'app_metadata' | 'user_metadata'> | null,
+  account: AuditAccount
+) {
+  if (!user || !uuid.test(account.runId) || !uuid.test(account.userId) ||
+      account.email !== 'audit-e2e-' + account.runId + '@pitcht.test' ||
+      user.id !== account.userId || user.email !== account.email ||
+      user.app_metadata?.pitcht_audit_run !== account.runId ||
+      user.user_metadata?.is_audit_account !== true) {
+    throw new Error('Refused unverified audit identity.');
+  }
+}
+
+export async function createAccount(sb: SupabaseClient): Promise<AuditAccount> {
+  const runId = randomUUID();
+  const email = 'audit-e2e-' + runId + '@pitcht.test';
+  const password = randomBytes(28).toString('hex') + 'aQ7!';
+  const { data, error } = await sb.auth.admin.createUser({
+    email, password, email_confirm: true,
+    app_metadata: { pitcht_audit_run: runId },
+    user_metadata: { is_audit_account: true },
   });
+  if (error || !data.user) throw new Error('Synthetic account creation failed.');
+  const account = { runId, email, password, userId: data.user.id };
+  verifyIdentity(data.user, account);
+  return account;
 }
 
-/**
- * Idempotently create the 5 pool accounts + mark them as internal.
- * Safe to re-run. Use from a dev machine, not from CI.
- */
-export async function bootstrapAccounts(): Promise<void> {
-  if (!POOL_PASSWORD) throw new Error('AUDIT_TEST_ACCOUNT_PASSWORD not set');
-  const sb = admin();
-  const emails = poolEmails();
+export function requireData<T>(result: { data: T | null; error: unknown }): T {
+  if (result.error || result.data === null) throw new Error('Audit data operation failed.');
+  return result.data;
+}
 
-  for (const email of emails) {
-    // createUser is idempotent-ish: returns 422 if already exists, which we swallow.
-    const { data, error } = await sb.auth.admin.createUser({
-      email,
-      password: POOL_PASSWORD,
-      email_confirm: true,
-      user_metadata: { is_audit_account: true, pool_bootstrap_at: new Date().toISOString() },
-    });
+export async function fixtureSession(sb: SupabaseClient, account: AuditAccount, fixture: Fixture) {
+  const sessions = requireData(await sb.from('sessions')
+    .select('id, user_id, context, session_type, status, questions(count)')
+    .eq('user_id', account.userId).limit(2));
+  const session = sessions[0];
+  if (sessions.length > 1 || (session && (
+    !uuid.test(session.id) || session.user_id !== account.userId ||
+    session.context !== fixture.jd.trim() || session.session_type !== fixture.sessionType
+  ))) throw new Error('Unexpected session on the audit identity.');
+  return session;
+}
 
-    if (error && !error.message.toLowerCase().includes('already')) {
-      throw new Error(`Failed to create ${email}: ${error.message}`);
+export function ownsClip(path: string, userId: string, sessionId: string): boolean {
+  return uuid.test(userId) && uuid.test(sessionId) &&
+    path.startsWith(userId + '/' + sessionId + '/') && /^\d{13}\.webm$/.test(path.split('/').slice(2).join('/'));
+}
+
+export async function removeFixture(sb: SupabaseClient, account: AuditAccount, fixture: Fixture) {
+  // Server-issued tag and exact UUID are required. User-editable metadata alone is insufficient.
+  const current = await sb.auth.admin.getUserById(account.userId);
+  if (current.error) throw new Error('Could not verify synthetic account.');
+  verifyIdentity(current.data.user, account);
+  const subscribed = requireData(await sb.from('subscriptions').select('id').eq('user_id', account.userId).limit(1));
+  if (subscribed.length) throw new Error('Refused to clean up a subscribed account.');
+
+  const session = await fixtureSession(sb, account, fixture);
+  const bucket = sb.storage.from('recordings');
+  const list = async (prefix: string) => requireData(await bucket.list(prefix, { limit: 2 }));
+  const folders = await list(account.userId);
+  if (folders.length > 1 || folders.some((entry) => entry.name !== session?.id)) {
+    throw new Error('Unexpected storage prefix on test account.');
+  }
+  if (session) {
+    const prefix = account.userId + '/' + session.id;
+    const media = (await list(prefix)).map((file) => prefix + '/' + file.name);
+    const rows = requireData(await sb.from('recordings').select('video_url').eq('session_id', session.id).limit(2));
+    // A failed insert can leave just the blob. Never derive a deletion target from a database URL.
+    if (media.length > 1 || rows.length > 1 ||
+        media.some((path) => !ownsClip(path, account.userId, session.id)) ||
+        rows.some((row) => !media.includes(row.video_url))) {
+      throw new Error('Unexpected media on test account.');
     }
-    if (data?.user) {
-      console.log(`  created ${email} (${data.user.id})`);
-    } else {
-      console.log(`  exists  ${email}`);
+    if (media.length) requireData(await bucket.remove(media));
+    if ((await list(prefix)).length) throw new Error('Test media cleanup failed.');
+    const deleted = requireData(await sb.from('sessions').delete()
+      .eq('id', session.id).eq('user_id', account.userId).select('id'));
+    if (deleted.length !== 1 || deleted[0].id !== session.id) throw new Error('Test session cleanup failed.');
+    for (const table of ['questions', 'recordings']) {
+      const remaining = requireData(await sb.from(table).select('id').eq('session_id', session.id).limit(1));
+      if (remaining.length) throw new Error('Related audit rows remain.');
     }
   }
-}
-
-/**
- * Nuke all sessions + recordings + analyses for a given audit account
- * so the next run starts from a clean free-tier state.
- */
-export async function resetAccount(email: string): Promise<void> {
-  const sb = admin();
-
-  // Find the user
-  const { data: users } = await sb.auth.admin.listUsers({ page: 1, perPage: 200 });
-  const user = (users?.users ?? []).find((u: { email?: string }) => u.email === email);
-  if (!user) {
-    console.warn(`resetAccount: user ${email} not found, skipping`);
-    return;
+  if ((await list(account.userId)).length || await fixtureSession(sb, account, fixture)) {
+    throw new Error('Synthetic account still contains data.');
   }
-
-  // Delete in dependency order: analyses → recordings → sessions → subscriptions
-  // (subscriptions wiped so free-tier gate behaves consistently)
-  await sb.from('analyses').delete().in(
-    'recording_id',
-    (await sb.from('recordings').select('id').eq('user_id', user.id)).data?.map((r) => r.id) ?? []
-  );
-  await sb.from('recordings').delete().eq('user_id', user.id);
-  await sb.from('sessions').delete().eq('user_id', user.id);
-  await sb.from('subscriptions').delete().eq('user_id', user.id);
-}
-
-// CLI entry: `npx tsx scripts/audit-test-accounts.ts bootstrap`
-// CLI entry: `npx tsx scripts/audit-test-accounts.ts reset audit-e2e-1@pitcht.test`
-if (require.main === module) {
-  const cmd = process.argv[2];
-  (async () => {
-    if (cmd === 'bootstrap') {
-      console.log('Bootstrapping audit account pool...');
-      await bootstrapAccounts();
-      console.log('Done.');
-    } else if (cmd === 'reset' && process.argv[3]) {
-      console.log(`Resetting ${process.argv[3]}...`);
-      await resetAccount(process.argv[3]);
-      console.log('Done.');
-    } else {
-      console.error('Usage: audit-test-accounts.ts <bootstrap|reset <email>>');
-      process.exit(1);
-    }
-  })();
+  const removed = await sb.auth.admin.deleteUser(account.userId);
+  if (removed.error) throw new Error('Audit identity deletion failed.');
+  // Auth may return an empty success payload. Confirm absence by the same
+  // guarded ID. A stale user, permissions failure or outage must fail the run.
+  const check = await sb.auth.admin.getUserById(account.userId);
+  if (check.data.user || check.error?.status !== 404 || check.error.code !== 'user_not_found') {
+    throw new Error('Audit identity deletion unconfirmed.');
+  }
 }

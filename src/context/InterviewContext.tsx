@@ -1,10 +1,9 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
-import { toast } from 'sonner';
 import * as Sentry from '@sentry/nextjs';
 import { useAuth } from '@/context/AuthContext';
-import { createSession, saveRecording as saveRecordingToSupabase } from '@/services/sessionManager';
+import { createSession, getSessionDetails, saveRecording as saveRecordingToSupabase } from '@/services/sessionManager';
 import type { User } from '@supabase/supabase-js';
 import type { Question, SessionType } from '@/types/interview';
 
@@ -45,12 +44,32 @@ interface InterviewContextType {
     setQuestions: (questions: Question[]) => void;
     user: User | null;
     sessionId: string | null;
+    restoring: boolean;
+    sessionFailed: boolean;
 }
 
 const InterviewContext = createContext<InterviewContextType | undefined>(undefined);
 
 export function InterviewProvider({ children }: { children: ReactNode }) {
     const { user } = useAuth();
+    const id = user?.id ?? null;
+    const [owner, setOwner] = useState({ id, revision: 0 });
+    if (owner.id !== id) {
+        // Keep the setup form mounted through guest → login. Sign-out or a
+        // direct account switch must instead discard every private child state.
+        setOwner({ id, revision: owner.revision + (owner.id ? 1 : 0) });
+    }
+    return <AccountInterview key={owner.revision}>{children}</AccountInterview>;
+}
+
+const resumeKey = 'pitcht_resume_session';
+
+function AccountInterview({ children }: { children: ReactNode }) {
+    const { user, loading } = useAuth();
+    const ownerId = user?.id;
+    const [restoring, setRestoring] = useState(true);
+    const [sessionFailed, setSessionFailed] = useState(false);
+    const generation = useRef(0);
     const [sessionType, setSessionType] = useState<string | null>(null);
     const [sessionContext, setSessionContext] = useState<string>('');
     const [recordings, setRecordings] = useState<Recording[]>([]);
@@ -58,33 +77,64 @@ export function InterviewProvider({ children }: { children: ReactNode }) {
     const [sessionId, setSessionId] = useState<string | null>(null);
     const isCreatingSessionRef = useRef(false);
 
-    // Load from localStorage on mount (fallback)
+    // Keep only a tab-local pointer. Never restore unowned legacy questions,
+    // transcripts, answers or context, even when the next visitor signs in.
     useEffect(() => {
-        const savedSession = localStorage.getItem('pitcht_session_type');
-        const savedContext = localStorage.getItem('pitcht_session_context');
-        const savedRecordings = localStorage.getItem('pitcht_recordings');
-        const savedQuestions = localStorage.getItem('pitcht_questions');
-        const savedSessionId = localStorage.getItem('pitcht_session_id');
+        if (loading) return;
+        let cancelled = false;
+        const version = generation.current;
+        const restore = async () => {
+            try {
+                for (const key of ['pitcht_session_type', 'pitcht_session_context', 'pitcht_recordings', 'pitcht_questions', 'pitcht_session_id']) {
+                    localStorage.removeItem(key);
+                }
+                const raw = sessionStorage.getItem(resumeKey);
+                if (!raw) return;
+                const pointer = JSON.parse(raw);
+                if (!ownerId || pointer?.owner !== ownerId || typeof pointer?.session !== 'string') {
+                    sessionStorage.removeItem(resumeKey);
+                    return;
+                }
+                if (window.location.pathname !== '/interview') return;
+                const session = await getSessionDetails(pointer.session);
+                if (cancelled || generation.current !== version || session.user_id !== ownerId ||
+                    session.id !== pointer.session || !session.questions?.length || session.status !== 'in_progress') return;
+                type SavedQuestion = { id: string; question_text: string; question_type: Question['type']; difficulty: number; position: number };
+                const restoredQuestions = (session.questions as SavedQuestion[]).slice()
+                    .sort((a, b) => a.position - b.position)
+                    .map(q => ({ id: q.id, text: q.question_text, type: q.question_type, difficulty: q.difficulty }));
+                setSessionId(session.id);
+                setSessionType(session.session_type);
+                setSessionContext(session.context || '');
+                setQuestions(restoredQuestions);
+                setRecordings(session.recordings.map((row: { id: string; question_id: string; created_at: string; video_url: string }) => ({
+                    questionId: row.question_id,
+                    questionText: restoredQuestions.find(q => q.id === row.question_id)?.text || '',
+                    recordingId: row.id,
+                    videoUrl: row.video_url,
+                    videoPath: '',
+                    timestamp: Date.parse(row.created_at),
+                })));
+            } catch {
+                // Blocked browser storage or an expired pointer must not break a fresh start.
+            } finally {
+                if (!cancelled) setRestoring(false);
+            }
+        };
+        void restore();
+        return () => { cancelled = true; };
+    }, [loading, ownerId]);
 
-        // eslint-disable-next-line react-hooks/set-state-in-effect -- batch setState from localStorage on mount is intentional (runs once, no cascading renders)
-        if (savedSession) setSessionType(savedSession);
-        if (savedContext) setSessionContext(savedContext);
-        if (savedRecordings) setRecordings(JSON.parse(savedRecordings));
-        if (savedQuestions) setQuestions(JSON.parse(savedQuestions));
-        if (savedSessionId) setSessionId(savedSessionId);
-    }, []);
-
-    // Save to localStorage whenever state changes (fallback/backup)
     useEffect(() => {
-        if (sessionType) localStorage.setItem('pitcht_session_type', sessionType);
-        if (sessionContext) localStorage.setItem('pitcht_session_context', sessionContext);
-        localStorage.setItem('pitcht_recordings', JSON.stringify(recordings));
-        localStorage.setItem('pitcht_questions', JSON.stringify(questions));
-        if (sessionId) localStorage.setItem('pitcht_session_id', sessionId);
-    }, [sessionType, sessionContext, recordings, questions, sessionId]);
+        if (!ownerId || !sessionId) return;
+        try {
+            sessionStorage.setItem(resumeKey, JSON.stringify({ owner: ownerId, session: sessionId }));
+        } catch {
+            // The live session remains usable even if browser storage is disabled.
+        }
+    }, [ownerId, sessionId]);
 
     // Create Supabase session when questions are generated
-    // sessionContext intentionally excluded from deps — captured by closure at call time
     // isCreatingSessionRef guards against duplicate calls while the request is in-flight
     useEffect(() => {
         async function initSession() {
@@ -92,6 +142,7 @@ export function InterviewProvider({ children }: { children: ReactNode }) {
             // and no creation already in progress
             if (user && sessionType && questions.length > 0 && !sessionId && !isCreatingSessionRef.current) {
                 isCreatingSessionRef.current = true;
+                const version = generation.current;
                 try {
                     const newSessionId = await createSession(
                         user.id,
@@ -99,23 +150,22 @@ export function InterviewProvider({ children }: { children: ReactNode }) {
                         sessionContext || '',
                         questions
                     );
-                    setSessionId(newSessionId);
+                    if (generation.current === version) setSessionId(newSessionId);
                 } catch (error) {
+                    if (generation.current !== version) return;
                     console.error('Failed to create Supabase session:', error);
+                    setSessionFailed(true);
                     // Reset flag on error so a retry is possible
                     isCreatingSessionRef.current = false;
-                    // Continue with localStorage fallback
                 }
             }
         }
         initSession();
-    }, [user, sessionType, questions, sessionId]); // sessionContext excluded intentionally
+    }, [user, sessionType, sessionContext, questions, sessionId]);
 
     const addRecording = async (recording: Recording): Promise<{ recordingId?: string }> => {
-        // Always add to local state first (immediate feedback)
-        setRecordings(prev => [...prev, recording]);
-
-        // Upload to Supabase if we have user, sessionId, and videoBlob
+        const version = generation.current;
+        // Only committed recordings count for completion and free session usage.
         if (user && sessionId && recording.videoBlob) {
             try {
                 const result = await saveRecordingToSupabase(
@@ -140,12 +190,11 @@ export function InterviewProvider({ children }: { children: ReactNode }) {
                     }
                 );
 
-                // CRITICAL: Update the recording with videoUrl AND recordingId for analysis page playback and saving analyses
-                setRecordings(prev => prev.map(rec =>
-                    rec.questionId === recording.questionId
-                        ? { ...rec, videoUrl: result.videoUrl, recordingId: result.id }
-                        : rec
-                ));
+                if (generation.current !== version) return {};
+                // Do not retain a large Blob or overwrite earlier attempts for this question.
+                setRecordings(prev => [...prev, {
+                    ...recording, videoBlob: undefined, videoUrl: result.videoUrl, recordingId: result.id,
+                }]);
 
                 // Return recordingId for async transcript updates
                 return { recordingId: result.id };
@@ -169,9 +218,7 @@ export function InterviewProvider({ children }: { children: ReactNode }) {
                         duration: recording.duration,
                     },
                 });
-                toast.error('Recording upload failed', {
-                    description: 'Your recording could not be saved. Check your connection — you may need to redo this answer.',
-                });
+                // Let the interview page offer the original capture for download.
                 return {};
             }
         } else {
@@ -203,16 +250,15 @@ export function InterviewProvider({ children }: { children: ReactNode }) {
     };
 
     const clearSession = () => {
+        generation.current++;
+        isCreatingSessionRef.current = false;
+        setSessionFailed(false);
         setSessionType(null);
         setSessionContext('');
         setRecordings([]);
         setQuestions([]);
         setSessionId(null);
-        localStorage.removeItem('pitcht_session_type');
-        localStorage.removeItem('pitcht_session_context');
-        localStorage.removeItem('pitcht_recordings');
-        localStorage.removeItem('pitcht_questions');
-        localStorage.removeItem('pitcht_session_id');
+        try { sessionStorage.removeItem(resumeKey); } catch { /* Storage is optional. */ }
     };
 
     const repeatSession = (overrideConfig?: { type: string; context: string; questions: Question[] }) => {
@@ -236,12 +282,6 @@ export function InterviewProvider({ children }: { children: ReactNode }) {
                     : `q-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
         }));
 
-        // Reset the creation guard ref before clearSession. isCreatingSessionRef
-        // is set true on first session creation and never reset on success.
-        // Without this, initSession skips creating the new DB session.
-        isCreatingSessionRef.current = false;
-
-        // Clear all state and localStorage (same as a fresh session)
         clearSession();
 
         // Immediately repopulate with the same config (but fresh question ids).
@@ -267,6 +307,8 @@ export function InterviewProvider({ children }: { children: ReactNode }) {
             setQuestions,
             user,
             sessionId,
+            restoring,
+            sessionFailed,
         }}>
             {children}
         </InterviewContext.Provider>

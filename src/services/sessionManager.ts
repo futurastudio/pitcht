@@ -237,7 +237,16 @@ export async function saveAnalysis(
  * @param sessionId - Session ID
  */
 export async function completeSession(sessionId: string): Promise<void> {
-  console.log(`✅ Completing session: ${sessionId}`);
+  // Only complete sessions with a real recording, just like the unload beacon.
+  const { data: recorded, error: lookupError } = await supabase
+    .from('recordings')
+    .select('id')
+    .eq('session_id', sessionId)
+    .limit(1);
+
+  if (lookupError || !recorded?.length) {
+    throw new Error('Could not verify a saved recording for this session.');
+  }
 
   const { error } = await supabase
     .from('sessions')
@@ -245,7 +254,8 @@ export async function completeSession(sessionId: string): Promise<void> {
       status: 'completed',
       completed_at: new Date().toISOString(),
     })
-    .eq('id', sessionId);
+    .eq('id', sessionId)
+    .eq('status', 'in_progress');
 
   if (error) {
     console.error('Session completion error:', error);
@@ -274,7 +284,7 @@ export async function getUserSessions(userId: string, limit: number = 50) {
       created_at,
       completed_at,
       questions:questions(count),
-      recordings:recordings(count)
+      recordings:recordings(duration)
     `)
     .eq('user_id', userId)
     .order('created_at', { ascending: false })

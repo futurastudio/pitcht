@@ -49,23 +49,12 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
      */
     const pendingResume = useRef(false);
 
-    // When a pending resume is set AND the user lands in AuthContext,
-    // run the full start flow (including paywall check).
-    useEffect(() => {
-        if (pendingResume.current && user) {
-            pendingResume.current = false;
-            runStart();
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [user]);
-
     // Brief ring highlight on the textarea when the modal first opens,
     // drawing the user's eye to the JD field.
     useEffect(() => {
         if (isOpen) {
             hasShownNudge.current = false;
-            setShowNudge(false);
-            const t = setTimeout(() => setTextareaHighlight(true), 120); // slight delay after zoom-in
+            const t = setTimeout(() => { setShowNudge(false); setTextareaHighlight(true); }, 120); // slight delay after zoom-in
             const t2 = setTimeout(() => setTextareaHighlight(false), 1900);
             return () => { clearTimeout(t); clearTimeout(t2); };
         }
@@ -140,6 +129,18 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
         await runGenerate(context);
     }, [user, subscriptionStatus, context, runGenerate]);
 
+    // Login may publish its auth event before or after closing the dialog.
+    // Resume exactly once after both steps have completed.
+    useEffect(() => {
+        if (!isOpen) {
+            pendingResume.current = false;
+            return;
+        }
+        if (!user || showSignup || showLogin || !pendingResume.current) return;
+        pendingResume.current = false;
+        void Promise.resolve().then(runStart);
+    }, [user, showSignup, showLogin, isOpen, runStart]);
+
     /**
      * Called by SignupModal after account creation succeeds.
      * Sets a pending flag — useEffect picks it up once AuthContext has the user.
@@ -194,7 +195,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
                 />
 
                 {/* Modal Content */}
-                <div className="relative w-full max-w-lg bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-8 animate-in fade-in zoom-in duration-200">
+                <div className="relative w-full max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain bg-zinc-950/95 sm:bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-5 sm:p-8 animate-in fade-in zoom-in duration-200">
                     {isGenerating ? (
                         <div className="flex flex-col items-center justify-center py-12 space-y-6">
                             <div className="relative w-16 h-16">
@@ -233,7 +234,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
                     ) : (
                         <>
                             <div className="flex justify-between items-center mb-6">
-                                <h2 className="text-2xl font-bold text-white">{sessionTitle} Setup</h2>
+                                <h2 className="text-xl sm:text-2xl font-bold text-white">{sessionTitle} Setup</h2>
                                 <button
                                     onClick={onClose}
                                     className="text-white/50 hover:text-white transition-colors"
@@ -286,6 +287,12 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
                                         </div>
                                     )}
                                 </div>
+
+                                <p className="text-xs text-white/80 leading-relaxed">
+                                    Pitcht saves recorded video and audio to your account for replay.
+                                    AI transcribes your audio and uses the transcript and delivery metrics for coaching.{' '}
+                                    <a href="/privacy" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">Privacy policy</a>
+                                </p>
 
                                 {/* Unauthenticated nudge */}
                                 {!user && (

@@ -1,5 +1,7 @@
 'use client';
 
+import { MAX_AUDIO_BYTES } from '@/utils/practiceLimits';
+import { ANSWER_SECONDS, captureIssue } from '@/utils/recording';
 import { apiFetch } from '@/utils/api';
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -21,13 +23,12 @@ import * as Sentry from '@sentry/nextjs';
 
 export default function InterviewPage() {
     const router = useRouter();
-    const { addRecording, updateRecording, sessionType, sessionContext, questions, sessionId, recordings } = useInterview();
+    const { addRecording, updateRecording, sessionType, sessionContext, questions, sessionId, recordings, restoring, sessionFailed } = useInterview();
     const { user, loading: authLoading } = useAuth();
     const { cameraStatus } = useCameraStatus();
 
     const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
     const [isRecording, setIsRecording] = useState(false);
-    const [mounted, setMounted] = useState(false);
     const [isContextModalOpen, setIsContextModalOpen] = useState(false);
     const [interviewContext, setInterviewContext] = useState('');
     const [isTranscribing, setIsTranscribing] = useState(false);
@@ -36,6 +37,17 @@ export default function InterviewPage() {
     const [countdown, setCountdown] = useState<number | null>(null); // Countdown before recording starts
     const [showExitDialog, setShowExitDialog] = useState(false);
     const [pendingExitPath, setPendingExitPath] = useState<string | null>(null);
+
+    const [saving, setSaving] = useState(false);
+    const [recovery, setRecovery] = useState<{ url: string; reason: string } | null>(null);
+    const busy = isRecording || countdown !== null || saving || Boolean(recovery);
+    const busyRef = useRef(false);
+    const savingRef = useRef(false);
+
+    useEffect(() => { busyRef.current = busy; }, [busy]);
+    useEffect(() => {
+        if (recovery) return () => URL.revokeObjectURL(recovery.url);
+    }, [recovery]);
 
     // Mirror recordings.length into a ref so it's readable synchronously
     // inside the sendBeacon callback (which fires during page unload).
@@ -71,9 +83,8 @@ export default function InterviewPage() {
     }, []);
 
     useEffect(() => {
-        setMounted(true);
         // Wait for auth to resolve before checking
-        if (authLoading) return;
+        if (authLoading || restoring) return;
         // Auth guard: must be logged in to access the interview
         if (!user) {
             router.push('/');
@@ -83,7 +94,7 @@ export default function InterviewPage() {
             // Redirect if no session started or no questions generated
             router.push('/');
         }
-    }, [authLoading, user, sessionType, questions, router]);
+    }, [authLoading, restoring, user, sessionType, questions, router]);
 
     // Session elapsed timer — tracks total time on the interview page
     useEffect(() => {
@@ -99,7 +110,7 @@ export default function InterviewPage() {
     // closed tab before transcripts were saved → analysis page empty).
     useEffect(() => {
         const handler = (e: BeforeUnloadEvent) => {
-            if (pendingTranscriptionsRef.current > 0) {
+            if (busyRef.current || pendingTranscriptionsRef.current > 0) {
                 e.preventDefault();
                 // returnValue is the legacy way to trigger the prompt;
                 // some browsers ignore custom strings and show a generic
@@ -121,7 +132,7 @@ export default function InterviewPage() {
             // Guard: only mark as completed if the user actually recorded at least one answer.
             // If they never granted camera permission or skipped everything, the session
             // stays in_progress and does NOT consume their free trial.
-            if (recordingsCountRef.current === 0) return;
+            if (busyRef.current || recordingsCountRef.current === 0) return;
             // Use sendBeacon for reliable delivery during page unload.
             // sendBeacon cannot set headers, so auth token is passed in the body.
             // accessTokenRef is kept current by the onAuthStateChange effect above.
@@ -164,6 +175,10 @@ export default function InterviewPage() {
         window.history.pushState({ pitcht_interview: true }, '');
 
         const handlePopState = () => {
+            if (busyRef.current) {
+                window.history.pushState({ pitcht_interview: true }, '');
+                return;
+            }
             if (recordingsCountRef.current === 0) {
                 // Re-push the sentinel to keep the user here, then show dialog.
                 window.history.pushState({ pitcht_interview: true }, '');
@@ -188,8 +203,6 @@ export default function InterviewPage() {
             interval = setInterval(() => {
                 setRecordingDuration(prev => prev + 1);
             }, 1000);
-        } else {
-            setRecordingDuration(0);
         }
         return () => {
             if (interval) clearInterval(interval);
@@ -245,12 +258,11 @@ export default function InterviewPage() {
         try {
             setIsTranscribing(true);
 
-            // Validate file size (Whisper limit: 25MB)
-            const fileSizeMB = audioBlob.size / (1024 * 1024);
-
-            if (fileSizeMB > 25) {
-                console.error(`❌ Audio file too large: ${fileSizeMB.toFixed(2)}MB (Whisper limit: 25MB)`);
-                throw new Error(`Audio file too large (${fileSizeMB.toFixed(2)}MB). Maximum: 25MB. Please record shorter answers.`);
+            if (audioBlob.size === 0 || audioBlob.size > MAX_AUDIO_BYTES) {
+                toast.error('Your video was saved', {
+                    description: audioBlob.size === 0 ? 'No audio was captured.' : 'The audio exceeds the 4 MB transcription limit. Try again from Analysis.',
+                });
+                return { transcript: '' };
             }
 
             // Wrap API call with retry logic
@@ -334,6 +346,8 @@ export default function InterviewPage() {
             const { supabase: supabaseClient } = await import('@/services/supabase');
             const { data: { session } } = await supabaseClient.auth.getSession();
 
+            if (!user || session?.user.id !== user.id) return;
+
             // Call feedback API
             const response = await apiFetch('/api/generate-feedback', {
                 method: 'POST',
@@ -409,31 +423,23 @@ export default function InterviewPage() {
         }
     };
 
-    const handleToggleRecording = async () => {
-        if (isRecording) {
-            // Stop Recording
-            setIsRecording(false);
-            setCountdown(null); // Clear countdown if any
-            // @ts-expect-error -- window.stopRecording injected by VideoFeed component
-            if (!window.stopRecording) return;
-
+    const stopAndSave = async () => {
+        if (savingRef.current) return;
+        savingRef.current = true;
+        setSaving(true);
+        setIsRecording(false);
+        let captured: Blob | undefined;
+        try {
             // @ts-expect-error -- window.stopRecording injected by VideoFeed component
             const { blob, audioBlob, eyeTracking } = await window.stopRecording();
+            captured = blob;
 
-            // Bail early if we didn't actually capture anything (catches
-            // fringe cases where MediaRecorder produced zero chunks — the
-            // save path below will reject <100KB anyway).
-            if (!blob || blob.size === 0) {
-                console.warn('Empty video blob — skipping save');
-                if (currentQuestionIndex < questions.length - 1) {
-                    setCurrentQuestionIndex(prev => prev + 1);
-                }
+            const issue = captureIssue(blob.size);
+            if (issue) {
+                if (blob.size) setRecovery({ url: URL.createObjectURL(blob), reason: issue });
+                else toast.error(issue);
                 return;
             }
-
-            // Kick off transcription in parallel — audio blob is already
-            // smaller than the video blob (~2MB/min vs ~12MB/min).
-            const transcriptionPromise = transcribeRecording(audioBlob);
 
             // Optional Electron-only side effect: persist a local copy of
             // the video file for offline playback. This is additive — the
@@ -484,7 +490,7 @@ export default function InterviewPage() {
                     videoPath: localVideoPath,
                     timestamp: Date.now(),
                     transcript: undefined,
-                    duration: undefined,
+                    duration: recordingDuration,
                     videoBlob: blob,
                     wordsPerMinute: undefined,
                     fillerWordCount: undefined,
@@ -502,6 +508,7 @@ export default function InterviewPage() {
                 // Background transcription → DB update → AI feedback pipeline.
                 // Only runs if we have a DB row to update.
                 if (savedRecordingId) {
+                    const transcriptionPromise = transcribeRecording(audioBlob);
                     // Capture in a const so TS narrows inside the async callback
                     const recordingIdForPipeline: string = savedRecordingId;
                     pendingTranscriptionsRef.current += 1;
@@ -590,6 +597,12 @@ export default function InterviewPage() {
                 }
             }
 
+            if (!savedRecordingId) {
+                setRecovery({ url: URL.createObjectURL(blob), reason: 'Pitcht could not confirm that this answer was saved. Check your connection before recording again.' });
+                return;
+            }
+            captured = undefined;
+
             // Auto-advance or finish the session
             if (currentQuestionIndex < questions.length - 1) {
                 setCurrentQuestionIndex(prev => prev + 1);
@@ -626,35 +639,52 @@ export default function InterviewPage() {
                 const target = sessionId ? `/analysis?sessionId=${sessionId}` : '/analysis';
                 router.push(target);
             }
-        } else {
-            // Start Countdown (3, 2, 1)
-            setCountdown(3);
-
-            // Countdown timer
-            const countdownInterval = setInterval(() => {
-                setCountdown(prev => {
-                    if (prev === null || prev <= 1) {
-                        clearInterval(countdownInterval);
-
-                        // Start actual recording after countdown
-                        setIsRecording(true);
-                        setCountdown(null);
-
-                        // @ts-expect-error -- window.startRecording injected by VideoFeed component
-                        if (window.startRecording) {
-                            // @ts-expect-error -- window.startRecording injected by VideoFeed component
-                            window.startRecording();
-                        }
-
-                        return null;
-                    }
-                    return prev - 1;
-                });
-            }, 1000); // 1 second intervals
+        } catch (error) {
+            Sentry.captureException(error, { tags: { area: 'interview', subsystem: 'capture' } });
+            if (captured?.size) {
+                setRecovery({ url: URL.createObjectURL(captured), reason: 'An error interrupted saving this answer.' });
+            } else {
+                toast.error('Could not finish this answer. Check your camera and try again.');
+            }
+        } finally {
+            savingRef.current = false;
+            setSaving(false);
         }
     };
 
+    const handleToggleRecording = () => {
+        if (isRecording) void stopAndSave();
+        else if (!busy && sessionId && cameraStatus === 'ready') setCountdown(3);
+    };
+
+    useEffect(() => {
+        if (countdown === null) return;
+        const timer = setTimeout(() => {
+            if (countdown > 1) {
+                setCountdown(countdown - 1);
+                return;
+            }
+            setCountdown(null);
+            try {
+                // @ts-expect-error -- window.startRecording injected by VideoFeed component
+                window.startRecording();
+                setRecordingDuration(0);
+                setIsRecording(true);
+            } catch {
+                toast.error('Could not start recording. Check your camera and microphone.');
+            }
+        }, 1000);
+        return () => clearTimeout(timer);
+    }, [countdown]);
+
+    useEffect(() => {
+        if (!isRecording || recordingDuration < ANSWER_SECONDS) return;
+        const timer = setTimeout(() => void stopAndSave(), 0);
+        return () => clearTimeout(timer);
+    });
+
     const handlePreviousQuestion = () => {
+        if (busy) return;
         // Go back to previous question if not on first question
         if (currentQuestionIndex > 0) {
             setCurrentQuestionIndex(prev => prev - 1);
@@ -662,8 +692,7 @@ export default function InterviewPage() {
     };
 
     const handleNextQuestion = async () => {
-        // No longer need to wait for transcription - it runs in background
-        // User can move to next question immediately after recording stops
+        if (busy) return;
 
         // Skip current question
         if (currentQuestionIndex < questions.length - 1) {
@@ -702,6 +731,7 @@ export default function InterviewPage() {
     };
 
     const handleBack = () => {
+        if (busy) return;
         // In skip mode the user intentionally chose not to record — go home silently.
         // Otherwise show the "no recordings" confirmation if they haven't recorded yet.
         if (recordings.length === 0 && cameraStatus !== 'skipped') {
@@ -712,11 +742,34 @@ export default function InterviewPage() {
         }
     };
 
-    if (!mounted || !sessionType || !currentQuestion) return null;
+    if (authLoading || restoring || !user || !sessionType || !currentQuestion) return null;
+    if (sessionFailed) {
+        return (
+            <main className="min-h-screen grid place-items-center bg-black text-white p-6">
+                <div role="alert" className="max-w-sm rounded-2xl border border-white/20 bg-white/10 p-6">
+                    <h1 className="text-xl font-semibold">Couldn&apos;t start your session</h1>
+                    <p className="my-4 text-white/80">Your free session count is unchanged. Check your connection and try again.</p>
+                    <button onClick={() => router.push('/')} className="bg-white text-black px-4 py-2 rounded-full">Back to setup</button>
+                </div>
+            </main>
+        );
+    }
 
     return (
-        <main className="relative w-full h-full min-h-screen overflow-hidden">
+        <main className="relative w-full h-full min-h-dvh overflow-hidden">
             <VideoFeed />
+
+            {recovery && (
+                <div className="absolute inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+                    <section role="alertdialog" aria-modal="true" aria-labelledby="unsaved-answer" className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-3xl bg-zinc-950/95 sm:bg-white/10 border border-white/20 p-6 text-white shadow-xl">
+                        <h2 id="unsaved-answer" className="text-xl font-semibold">Keep a copy of your answer</h2>
+                        <p className="my-3 text-sm text-white/85">{recovery.reason}</p>
+                        <p className="mb-5 text-sm text-white/80">Download this video before closing the tab or discarding the local copy.</p>
+                        <a href={recovery.url} download={`pitcht-answer-${currentQuestionIndex + 1}.webm`} className="block rounded-full bg-white py-3 text-center font-semibold text-black">Download video</a>
+                        <button onClick={() => setRecovery(null)} className="mt-3 w-full rounded-full bg-white/10 py-3 text-sm font-medium">Discard local copy and go back</button>
+                    </section>
+                </div>
+            )}
 
             {/* Countdown Overlay */}
             {countdown !== null && (
@@ -764,9 +817,9 @@ export default function InterviewPage() {
             )}
 
             {/* Navigation & Tools */}
-            <div className="absolute top-6 left-6 right-6 z-30 flex justify-between items-start pointer-events-none">
+            <div className="absolute top-4 left-3 right-3 sm:top-6 sm:left-6 sm:right-6 z-30 flex flex-wrap gap-y-2 justify-between items-start pointer-events-none">
                 {/* Left side: Back Button + Recording Timer + Transcribing Indicator */}
-                <div className="pointer-events-auto flex items-center gap-3">
+                <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-3">
                     <button
                         onClick={handleBack}
                         className="flex items-center justify-center w-10 h-10 rounded-full bg-white/10 backdrop-blur-xl border border-white/20 text-white hover:bg-white/20 transition-all"
@@ -787,8 +840,8 @@ export default function InterviewPage() {
                         </div>
                     )}
 
-                    {/* Video Size Warning — 4.5 min soft warning */}
-                    {isRecording && recordingDuration >= 270 && recordingDuration < 330 && (
+                    {/* Give the speaker time to finish before the automatic stop. */}
+                    {isRecording && recordingDuration >= ANSWER_SECONDS - 45 && recordingDuration < ANSWER_SECONDS - 15 && (
                         <div className="flex items-center gap-2 bg-yellow-500/20 px-3 py-1.5 rounded-full border border-yellow-500/30 backdrop-blur-md">
                             <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-yellow-300">
                                 <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
@@ -796,13 +849,12 @@ export default function InterviewPage() {
                                 <line x1="12" y1="17" x2="12.01" y2="17"></line>
                             </svg>
                             <span className="text-yellow-100 text-[10px] font-mono font-semibold tracking-wide">
-                                Wrap up soon
+                                {ANSWER_SECONDS - recordingDuration}s left
                             </span>
                         </div>
                     )}
 
-                    {/* Video Size Warning — 5.5 min hard limit approaching */}
-                    {isRecording && recordingDuration >= 330 && (
+                    {isRecording && recordingDuration >= ANSWER_SECONDS - 15 && (
                         <div className="flex items-center gap-2 bg-red-600/30 px-3 py-1.5 rounded-full border border-red-500/50 backdrop-blur-md animate-pulse">
                             <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-red-300">
                                 <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
@@ -810,7 +862,7 @@ export default function InterviewPage() {
                                 <line x1="12" y1="17" x2="12.01" y2="17"></line>
                             </svg>
                             <span className="text-red-200 text-[10px] font-mono font-semibold tracking-wide">
-                                Stop now — max length
+                                Saving in {Math.max(0, ANSWER_SECONDS - recordingDuration)}s
                             </span>
                         </div>
                     )}
@@ -828,7 +880,7 @@ export default function InterviewPage() {
                 </div>
 
                 {/* Question Counter */}
-                <div className="pointer-events-auto bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-full px-4 py-2">
+                <div className="pointer-events-auto bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-full px-2 sm:px-4 py-2">
                     <span className="text-white/80 font-medium text-sm">
                         Question {currentQuestionIndex + 1} / {questions.length}
                     </span>
@@ -859,6 +911,10 @@ export default function InterviewPage() {
                 recordingDuration={recordingDuration}
             />
 
+            <p role="status" className="absolute bottom-1.5 left-1/2 -translate-x-1/2 z-20 w-[96%] max-w-xl rounded-xl bg-black/70 px-2 py-1 text-center text-[11px] leading-tight text-white">
+                {saving ? 'Saving your answer…' : !sessionId ? 'Preparing your session…' :
+                    'Video and audio are saved to your account for AI transcription and coaching. Answers stop at 3 min 30 sec.'}
+            </p>
             <Controls
                 isRecording={isRecording}
                 onToggleRecording={handleToggleRecording}
@@ -866,8 +922,8 @@ export default function InterviewPage() {
                 onNextQuestion={handleNextQuestion}
                 currentQuestionIndex={currentQuestionIndex}
                 recordingDuration={recordingDuration}
-                isTranscribing={false} // Always false now - transcription runs in background
-                recordingDisabled={cameraStatus === 'skipped'}
+                isTranscribing={busy}
+                recordingDisabled={!isRecording && (busy || cameraStatus !== 'ready' || !sessionId)}
             />
 
             <ContextModal
@@ -880,7 +936,7 @@ export default function InterviewPage() {
             {/* Exit Without Recording Dialog */}
             {showExitDialog && (
                 <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-                    <div className="relative w-full max-w-md mx-4 bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-8 animate-in fade-in zoom-in duration-200">
+                    <div className="relative w-full max-w-md mx-4 max-h-[90dvh] overflow-y-auto bg-zinc-950/95 sm:bg-white/10 backdrop-blur-xl border border-white/20 shadow-2xl rounded-3xl p-8 animate-in fade-in zoom-in duration-200">
                         {/* Icon */}
                         <div className="flex items-center justify-center w-14 h-14 rounded-full bg-amber-400/20 border border-amber-400/30 mx-auto mb-5">
                             <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-amber-300">

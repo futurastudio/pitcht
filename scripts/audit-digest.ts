@@ -1,5 +1,5 @@
 /**
- * Daily audit digest — runs once a day via GH Actions cron.
+ * Manual digest. No workflow sends this. Requires PITCHT_DIGEST_ENABLED=true.
  *
  * Reads last 24h of audit_runs rows and emails a summary via Resend.
  * Silent when everything passed, loud when anything failed.
@@ -36,16 +36,11 @@ interface RunRow {
 }
 
 async function main(): Promise<void> {
-  // Hard requirements — the job can't run without these.
+  if (process.env.PITCHT_DIGEST_ENABLED !== 'true') throw new Error('Email delivery disabled.');
   for (const [k, v] of Object.entries({ SUPABASE_URL, SERVICE_ROLE })) {
     if (!v) throw new Error(`Missing env: ${k}`);
   }
-  // Soft requirements — if email isn't configured yet, log and exit cleanly
-  // instead of failing the GH Actions job every morning.
-  if (!RESEND_KEY || !FROM || !TO) {
-    console.log('digest: email config incomplete (RESEND_API_KEY / AUDIT_DIGEST_FROM / AUDIT_DIGEST_TO) — skipping send');
-    return;
-  }
+  if (!RESEND_KEY || !FROM || !TO) throw new Error('Missing digest configuration.');
 
   const sb = createClient(SUPABASE_URL, SERVICE_ROLE, { auth: { persistSession: false } });
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
@@ -56,7 +51,7 @@ async function main(): Promise<void> {
     .gte('started_at', since)
     .order('started_at', { ascending: false });
 
-  if (error) throw new Error(`Query failed: ${error.message}`);
+  if (error) throw new Error('Audit digest query failed.');
   const rows = (data ?? []) as RunRow[];
 
   const total = rows.length;
@@ -65,8 +60,7 @@ async function main(): Promise<void> {
 
   // Silent day: if ZERO failures in last 24h, don't bother emailing.
   if (total === 0) {
-    console.log('digest: no runs in last 24h — nothing to send');
-    return;
+    throw new Error('No interview results in the past 24 hours. Check the audit workflow.');
   }
   if (failed === 0) {
     console.log(`digest: ${total} runs, all PASS — silent day, no email sent`);
@@ -90,8 +84,7 @@ async function main(): Promise<void> {
   });
 
   if (!resp.ok) {
-    const body = await resp.text();
-    throw new Error(`Resend failed ${resp.status}: ${body}`);
+    throw new Error('Digest request failed with HTTP ' + resp.status);
   }
   console.log(`digest: sent ${subject}`);
 }
@@ -107,13 +100,13 @@ function renderHtml(rows: RunRow[], stats: { total: number; passed: number; fail
         .filter(([, v]) => v.verdict !== 'PASS')
         .map(([k, v]) => `<li><strong>${escapeHtml(k)}</strong>: ${escapeHtml(v.reason)}</li>`)
         .join('');
-      const artifactLink = r.artifact_url
+      const artifactLink = r.artifact_url && /^https:\/\/github\.com\/futurastudio\/pitcht\/actions\/runs\/\d+$/.test(r.artifact_url)
         ? `<a href="${r.artifact_url}" style="color:#4a90e2">View run</a>`
         : '';
       return `
         <div style="background:#fff5f5;border:1px solid #feb2b2;border-radius:8px;padding:16px;margin:12px 0;font-family:ui-monospace,monospace;font-size:13px">
           <div style="color:#c53030;font-weight:600;margin-bottom:8px">
-            ${r.verdict} — ${r.failed_stage ?? 'unknown'} — ${when} ET
+            ${r.verdict} — ${escapeHtml(r.failed_stage ?? 'unknown')} — ${when} ET
           </div>
           <div style="color:#4a5568;margin-bottom:8px">
             ${escapeHtml(r.failed_reason ?? '')}
@@ -145,6 +138,6 @@ function escapeHtml(s: string): string {
 }
 
 main().catch((err) => {
-  console.error('digest failed:', err);
+  console.error('Digest failed.', err instanceof Error ? err.message : 'Unknown failure');
   process.exit(1);
 });
