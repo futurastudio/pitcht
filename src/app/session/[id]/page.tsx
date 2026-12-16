@@ -1,5 +1,8 @@
 'use client';
 
+import { isAudioPath } from '@/utils/recording';
+import TakeChanges from '@/components/TakeChanges';
+
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { use } from 'react';
@@ -668,6 +671,9 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
               </div>
             )}
 
+            {selectedRecording?.question_id && <TakeChanges transcripts={session.recordings
+              .slice(0, session.recordings.indexOf(selectedRecording) + 1)
+              .filter(row => row.question_id === selectedRecording.question_id).map(row => row.transcript)} />}
             {/* Collapsible Video Player */}
             {selectedRecording && videoSrc && (
               <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -694,11 +700,11 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
 
                 {isVideoExpanded && (
                   <div className="mt-2 rounded-2xl overflow-hidden border border-white/10 animate-in fade-in slide-in-from-top-2 duration-200">
-                    <video
+                    {isAudioPath(selectedRecording.video_url) ? <audio controls src={videoSrc} className="w-full" /> : <video
                       src={videoSrc}
                       controls
                       className="w-full max-h-[360px] bg-black"
-                    />
+                    />}
                   </div>
                 )}
               </div>

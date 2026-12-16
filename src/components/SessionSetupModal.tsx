@@ -210,7 +210,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
                                     placeholder={sessionType === 'presentation' ? 'The decision I want my audience to make…' : 'I organized a campus event or helped a classmate…'} rows={2} />
                             </label>
                             <p className="text-xs text-white/75 leading-relaxed">
-                                Pitcht saves recorded video and audio to your account for replay. AI uses your context, transcript and delivery metrics for coaching. Skip sensitive details.{' '}
+                                Choose video or microphone only before recording. Pitcht saves your answers to your account for replay. AI uses your context, transcript and delivery metrics for coaching. Skip sensitive details.{' '}
                                 <a href="/privacy" target="_blank" rel="noopener noreferrer" className="underline">Privacy</a>
                             </p>
                             {!user && <p className="text-sm text-white/80">Sign in or create an account next. Three free sessions in total, no card required.</p>}

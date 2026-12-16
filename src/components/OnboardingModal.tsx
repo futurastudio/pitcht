@@ -23,7 +23,7 @@ const STEPS = [
     },
     {
         title: 'Record & get AI feedback',
-        subtitle: 'Answer on camera. The AI analyzes your clarity, confidence, eye contact, and pace — then coaches you on how to improve.',
+        subtitle: 'Choose video or microphone only. Get a tip on your answer, then try it again in the same session.',
     },
 ];
 

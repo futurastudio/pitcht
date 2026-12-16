@@ -41,7 +41,7 @@ export default function Controls({ single, isRecording, onToggleRecording, onPre
                     onClick={recordingDisabled ? undefined : onToggleRecording}
                     disabled={recordingDisabled}
                     aria-label={isRecording ? 'Stop recording' : 'Start recording'}
-                    title={recordingDisabled ? 'Enable your camera to record answers' : undefined}
+                    title={recordingDisabled ? 'Choose a recording option and allow device access' : undefined}
                     className={`relative p-1 rounded-full border-2 transition-all duration-300 ${
                         recordingDisabled
                             ? 'border-white/20 cursor-not-allowed opacity-40'

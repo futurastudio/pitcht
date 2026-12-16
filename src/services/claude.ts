@@ -294,7 +294,9 @@ speech, ask for an example in the suggestion and omit the quote and follow-up.
 Evaluate on THREE dimensions:
 1. **Content Quality** (0-100): Did they answer the question? Technical accuracy?
 2. **Communication Effectiveness** (0-100): Structure, clarity, conciseness, storytelling
-3. **Delivery** (0-100): Pace, filler words, presence, eye contact
+3. **Delivery** (0-100): Use measured pace and filler words only when available.
+If eye contact or presence is absent, never score it, mention it or penalize the speaker for it.
+Never infer camera use, body language or vocal tone from a transcript.
 
 Communication Framework to Evaluate:
 - STRUCTURE: Did they use a clear framework (STAR, Problem-Solution, Pyramid Principle)?

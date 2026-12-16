@@ -13,7 +13,8 @@ test('VideoFeed is scoped to /interview instead of mounted globally in the root 
   assert.doesNotMatch(layout, /import\s+VideoFeed\s+from/);
   assert.doesNotMatch(layout, /<VideoFeed\s*\/?\s*>/);
   assert.match(interview, /import\s+VideoFeed\s+from\s+['"]@\/components\/VideoFeed['"]/);
-  assert.match(interview, /<VideoFeed\s*\/?\s*>/);
+  assert.match(interview, /preview === 'allowed' && <VideoFeed audioOnly=\{audioOnly\}/);
+  assert.match(interview, /Use microphone only/);
 });
 
 test('analytics constants include permission retry and skip events', () => {
@@ -28,12 +29,9 @@ test('VideoFeed records denial diagnostics and retry/skip analytics', () => {
 
   assert.match(videoFeed, /getPermissionState/);
   assert.match(videoFeed, /permission_error_name/);
-  assert.match(videoFeed, /permission_error_message/);
+  assert.doesNotMatch(videoFeed, /permission_error_message|current_url:|user_agent:|pathname:/);
+  assert.match(videoFeed, /video: audioOnly \? false/);
   assert.match(videoFeed, /browser:/);
-  assert.match(videoFeed, /pathname:/);
-  assert.match(videoFeed, /path:/);
-  assert.match(videoFeed, /current_url:/);
-  assert.match(videoFeed, /user_agent:/);
   assert.match(videoFeed, /camera_permission_state/);
   assert.match(videoFeed, /microphone_permission_state/);
   assert.match(videoFeed, /permission_prompt_trigger/);

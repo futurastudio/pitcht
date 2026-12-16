@@ -3,7 +3,7 @@
  * Provides Supabase client and helper functions for video storage
  */
 
-import { captureIssue } from '@/utils/recording';
+import { captureIssue, recordingFormat } from '@/utils/recording';
 import { matchesReturn, returnIntent } from '@/utils/authReturn';
 import { createClient } from '@supabase/supabase-js';
 
@@ -67,34 +67,16 @@ export async function uploadVideo(
   sessionId: string,
   videoBlob: Blob
 ): Promise<string> {
-  // 1. Validate file type
-  const validVideoTypes = [
-    'video/webm',
-    'video/mp4',
-    'video/quicktime', // .mov files
-    'video/x-matroska', // .mkv files
-  ];
-
-  if (!validVideoTypes.includes(videoBlob.type)) {
-    console.error(`❌ Invalid file type: ${videoBlob.type}`);
-    throw new Error(
-      `Invalid file type: ${videoBlob.type}. Only video files are allowed (webm, mp4, mov, mkv).`
-    );
-  }
-
-  const issue = captureIssue(videoBlob.size);
+  const format = recordingFormat(videoBlob.type);
+  const issue = captureIssue(videoBlob.size, format.audioOnly);
   if (issue) throw new Error(issue);
   const fileSizeMB = (videoBlob.size / (1024 * 1024)).toFixed(2);
-
-  const timestamp = Date.now();
-  const fileName = `${userId}/${sessionId}/${timestamp}.webm`;
-
-  console.log(`📤 Uploading video: ${fileName} (${fileSizeMB}MB)`);
+  const fileName = [userId, sessionId, Date.now() + '.' + format.extension].join('/');
 
   const { data, error } = await supabase.storage
     .from('recordings')
     .upload(fileName, videoBlob, {
-      contentType: 'video/webm',
+      contentType: format.type,
       upsert: false,
     });
 
@@ -103,13 +85,12 @@ export async function uploadVideo(
 
     // Provide helpful error messages
     if (error.message.includes('exceeded the maximum allowed size')) {
-      throw new Error(`Video file is too large (${fileSizeMB}MB). Please keep recordings under 3 minutes.`);
+      throw new Error(`Recording is too large (${fileSizeMB}MB). Please keep recordings under 3 minutes.`);
     }
 
-    throw new Error(`Failed to upload video: ${error.message}`);
+    throw new Error(`Failed to upload recording: ${error.message}`);
   }
 
-  console.log(`✅ Video uploaded: ${data.path}`);
   return data.path;
 }
 

@@ -1,3 +1,4 @@
+import type { SessionType } from '@/types/interview';
 import { coachingTip } from './takes';
 import type { FeedbackImprovement } from '@/types/interview';
 
@@ -31,4 +32,16 @@ export function daysToGo(today: string, date: string) {
   if (!/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) ||
       new Date(date).toISOString().slice(0,10) !== date || date < today) return null;
   return (Date.parse(date) - Date.parse(today)) / 86400000;
+}
+
+export function practicePlan(type: SessionType, days: number | null) {
+  const task = {
+    'internship-interview': 'Use a class or club project. Describe one decision you made and what happened.',
+    'job-interview': 'Choose one skill from the role. Show how you used it and what changed for your team.',
+    presentation: 'Open with the decision you want. Give one reason this audience should care.',
+  }[type];
+  if (days === 0) return { title: 'One last warm-up', task, next: 'Say it once, take a breath and stop there.' };
+  if (days === 1) return { title: 'Rehearse a short answer', task, next: 'Retry once with your tip, then review the clearer take tomorrow.' };
+  if (days != null && days <= 4) return { title: 'Sharpen one example', task, next: 'Try the follow-up, then rehearse the full set tomorrow.' };
+  return { title: 'Build your first example', task, next: 'Compare two takes, then practice a different example next time.' };
 }

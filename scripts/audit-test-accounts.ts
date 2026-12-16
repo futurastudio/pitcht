@@ -70,7 +70,7 @@ export async function fixtureSession(sb: SupabaseClient, account: AuditAccount, 
 
 export function ownsClip(path: string, userId: string, sessionId: string): boolean {
   return uuid.test(userId) && uuid.test(sessionId) &&
-    path.startsWith(userId + '/' + sessionId + '/') && /^\d{13}\.webm$/.test(path.split('/').slice(2).join('/'));
+    path.startsWith(userId + '/' + sessionId + '/') && /^\d{13}\.(?:webm|mp4|audio\.webm|m4a)$/.test(path.split('/').slice(2).join('/'));
 }
 
 export async function removeFixture(sb: SupabaseClient, account: AuditAccount, fixture: Fixture) {

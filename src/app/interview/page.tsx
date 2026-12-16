@@ -1,7 +1,7 @@
 'use client';
 
 import { MAX_AUDIO_BYTES } from '@/utils/practiceLimits';
-import { ANSWER_SECONDS, captureIssue } from '@/utils/recording';
+import { ANSWER_SECONDS, captureIssue, isAudioPath, recordingFormat } from '@/utils/recording';
 import { apiFetch } from '@/utils/api';
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -29,6 +29,7 @@ export default function InterviewPage() {
     const { addRecording, updateRecording, setQuestions, sessionType, sessionContext, questions, sessionId, recordings, restoring, sessionFailed } = useInterview();
     const { user, loading: authLoading } = useAuth();
     const { cameraStatus, setCameraStatus } = useCameraStatus();
+    const [audioOnly, setAudioOnly] = useState(false);
     const [preview, setPreview] = useState<'ask' | 'allowed' | 'browse'>('ask');
 
     const [retrying, setRetrying] = useState(false);
@@ -46,7 +47,7 @@ export default function InterviewPage() {
     const [pendingExitPath, setPendingExitPath] = useState<string | null>(null);
 
     const [saving, setSaving] = useState(false);
-    const [recovery, setRecovery] = useState<{ url: string; reason: string } | null>(null);
+    const [recovery, setRecovery] = useState<{ url: string; reason: string; extension: string } | null>(null);
     const busy = isRecording || countdown !== null || saving || Boolean(recovery);
     const addingFollowUp = useRef(false);
     const addFollowUp = async (text: string) => {
@@ -62,6 +63,7 @@ export default function InterviewPage() {
             if (error) throw error;
             setQuestions([...questions, question]);
             setCameraStatus('loading');
+            setAudioOnly(isAudioPath(sameQuestionTakes(recordings, questions[0].id).at(-1)?.videoUrl));
             setPreview('allowed');
             setCurrentQuestionIndex(1);
             setRecordingDuration(0);
@@ -246,7 +248,8 @@ export default function InterviewPage() {
                 async () => {
                     // Create FormData with the audio-only file
                     const formData = new FormData();
-                    const audioFile = new File([audioBlob], 'audio.webm', { type: 'audio/webm' });
+                    const format = recordingFormat(audioBlob.type);
+                    const audioFile = new File([audioBlob], 'speech.' + format.extension, { type: format.type });
                     formData.append('audio', audioFile);
 
                     // Optional: Add context as prompt for better accuracy
@@ -441,9 +444,9 @@ export default function InterviewPage() {
             const { blob, audioBlob, eyeTracking } = await window.stopRecording();
             captured = blob;
 
-            const issue = captureIssue(blob.size);
+            const issue = captureIssue(blob.size, audioOnly);
             if (issue) {
-                if (blob.size) setRecovery({ url: URL.createObjectURL(blob), reason: issue });
+                if (blob.size) setRecovery({ extension: recordingFormat(blob.type).extension, url: URL.createObjectURL(blob), reason: issue });
                 else toast.error(issue);
                 return;
             }
@@ -453,7 +456,7 @@ export default function InterviewPage() {
             // Works identically on web and Electron — no external service.
             let emotionData: Awaited<ReturnType<typeof analyzeVideoFile>> = null;
             try {
-                emotionData = await analyzeVideoFile(blob);
+                if (!audioOnly) emotionData = await analyzeVideoFile(blob);
             } catch (error) {
                 console.error('Emotion read failed:', error);
             }
@@ -589,12 +592,13 @@ export default function InterviewPage() {
             }
 
             if (!savedRecordingId) {
-                setRecovery({ url: URL.createObjectURL(blob), reason: 'Pitcht could not confirm that this answer was saved. Check your connection before recording again.' });
+                setRecovery({ extension: recordingFormat(blob.type).extension, url: URL.createObjectURL(blob), reason: 'Pitcht could not confirm that this answer was saved. Check your connection before recording again.' });
                 return;
             }
             captured = undefined;
 
             trackEvent('answer_saved', {
+                media: audioOnly ? 'audio' : 'video',
                 mode: single ? 'single' : 'mock',
                 take: sameQuestionTakes(recordings, currentQuestion.id).length + 1,
             });
@@ -615,9 +619,9 @@ export default function InterviewPage() {
         } catch (error) {
             Sentry.captureException(error, { tags: { area: 'interview', subsystem: 'capture' } });
             if (captured?.size) {
-                setRecovery({ url: URL.createObjectURL(captured), reason: 'An error interrupted saving this answer.' });
+                setRecovery({ extension: captured.type.includes('mp4') ? (audioOnly ? 'm4a' : 'mp4') : 'webm', url: URL.createObjectURL(captured), reason: 'An error interrupted saving this answer.' });
             } else {
-                toast.error('Could not finish this answer. Check your camera and try again.');
+                toast.error('Could not finish this answer. Check device access and try again.');
             }
         } finally {
             savingRef.current = false;
@@ -656,7 +660,7 @@ export default function InterviewPage() {
                 setRecordingDuration(0);
                 setIsRecording(true);
             } catch {
-                toast.error('Could not start recording. Check your camera and microphone.');
+                toast.error('Could not start recording. Check your selected recording devices.');
             }
         }, 1000);
         return () => clearTimeout(timer);
@@ -734,6 +738,7 @@ export default function InterviewPage() {
                 trackEvent('take_retry_started', { prior_takes: takes.length });
                 setRecordingDuration(0);
                 setCameraStatus('loading');
+                setAudioOnly(isAudioPath(takes.at(-1)?.videoUrl));
                 setPreview('allowed');
                 setRetrying(true);
             }} />;
@@ -745,11 +750,15 @@ export default function InterviewPage() {
                 <section className="max-w-lg space-y-5 rounded-3xl border border-white/20 bg-white/10 p-6 shadow-xl backdrop-blur-xl sm:p-9">
                     <p className="text-sm font-medium text-sky-200">{single ? 'One question' : 'Full practice'} · Before you record</p>
                     <h1 className="text-2xl font-semibold leading-snug">{currentQuestion.text}</h1>
-                    <p className="text-sm leading-6 text-white/80">Check your framing first. The camera and mic turn on for preview. Recording begins only after you press Start recording and the three-second countdown ends.</p>
+                    <p className="text-sm leading-6 text-white/80">Choose camera and mic for video, or microphone only for voice practice. Your selected devices turn on for preview. Recording begins only after you press Start recording and the three-second countdown ends.</p>
                     <p className="text-sm leading-6 text-white/80">Pitcht saves each recorded answer for replay and AI coaching. Switching tabs stops recording and tries to save the answer. You can resume later.</p>
-                    <button disabled={!sessionId} onClick={() => { setCameraStatus('loading'); setPreview('allowed'); }}
+                    <button disabled={!sessionId} onClick={() => { setAudioOnly(false); setCameraStatus('loading'); setPreview('allowed'); }}
                         className="w-full rounded-full bg-white px-5 py-3 font-semibold text-black disabled:opacity-60">
                         {sessionId ? 'Preview camera and mic' : 'Saving your questions…'}
+                    </button>
+                    <button disabled={!sessionId} onClick={() => { setAudioOnly(true); setCameraStatus('loading'); setPreview('allowed'); }}
+                        className="w-full rounded-full border border-sky-200/50 bg-sky-200/10 px-5 py-3 font-semibold text-sky-100 disabled:opacity-60">
+                        Use microphone only
                     </button>
                     <div className="flex flex-wrap justify-between gap-3 text-sm text-white/85">
                         <button onClick={() => router.push('/')} className="min-h-10">Back home</button>
@@ -762,15 +771,15 @@ export default function InterviewPage() {
 
     return (
         <main className="relative w-full h-full min-h-dvh overflow-hidden">
-            {preview === 'allowed' && <VideoFeed />}
+            {preview === 'allowed' && <VideoFeed audioOnly={audioOnly} onChangeMode={() => setPreview('ask')} />}
 
             {recovery && (
                 <div className="absolute inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
                     <section role="alertdialog" aria-modal="true" aria-labelledby="unsaved-answer" className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-3xl bg-zinc-950/95 sm:bg-white/10 border border-white/20 p-6 text-white shadow-xl">
                         <h2 id="unsaved-answer" className="text-xl font-semibold">Keep a copy of your answer</h2>
                         <p className="my-3 text-sm text-white/85">{recovery.reason}</p>
-                        <p className="mb-5 text-sm text-white/80">Download this video before closing the tab or discarding the local copy.</p>
-                        <a href={recovery.url} download={`pitcht-answer-${currentQuestionIndex + 1}.webm`} className="block rounded-full bg-white py-3 text-center font-semibold text-black">Download video</a>
+                        <p className="mb-5 text-sm text-white/80">Download this recording before closing the tab or discarding the local copy.</p>
+                        <a href={recovery.url} download={`pitcht-answer-${currentQuestionIndex + 1}.${recovery.extension}`} className="block rounded-full bg-white py-3 text-center font-semibold text-black">Download recording</a>
                         <button onClick={() => setRecovery(null)} className="mt-3 w-full rounded-full bg-white/10 py-3 text-sm font-medium">Discard local copy and go back</button>
                     </section>
                 </div>
