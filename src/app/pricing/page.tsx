@@ -185,7 +185,7 @@ export default function PricingPage() {
                 href="/pricing?signup=true"
                 className="block w-full bg-white/10 hover:bg-white/20 active:bg-white/30 backdrop-blur-lg border border-white/20 transition-all duration-200 py-3 rounded-full text-center font-semibold"
               >
-                Start Free Trial
+                Start practicing free
               </Link>
             ) : subscriptionStatus.isTrialing ? (
               <div className="w-full bg-white/5 border border-white/10 py-3 rounded-full text-center text-white/50">

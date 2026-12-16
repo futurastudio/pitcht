@@ -1,3 +1,4 @@
+import { eventProperties, isAuditMode } from './measurement';
 import posthog from 'posthog-js';
 
 /**
@@ -8,7 +9,8 @@ import posthog from 'posthog-js';
 export function trackEvent(event: string, properties?: Record<string, unknown>) {
   if (typeof window === 'undefined') return;
   try {
-    posthog.capture(event, properties);
+    if (isAuditMode()) return;
+    posthog.capture(event, eventProperties(properties ?? {}));
   } catch {
     // Silently fail if PostHog isn't loaded
   }
@@ -17,6 +19,7 @@ export function trackEvent(event: string, properties?: Record<string, unknown>) 
 export function identifyUser(userId: string, traits?: Record<string, unknown>) {
   if (typeof window === 'undefined') return;
   try {
+    if (isAuditMode()) return;
     posthog.identify(userId, traits);
   } catch {
     // Silently fail

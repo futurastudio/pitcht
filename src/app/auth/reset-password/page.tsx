@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { supabase } from '@/services/supabase';
+import { authReturn, supabase } from '@/services/supabase';
 import { useAuth } from '@/context/AuthContext';
 
 /**
@@ -23,7 +23,7 @@ import { useAuth } from '@/context/AuthContext';
  */
 export default function ResetPasswordPage() {
     const router = useRouter();
-    const { updatePassword } = useAuth();
+    const { user, updatePassword } = useAuth();
 
     const [state, setState] = useState<'awaiting-session' | 'ready' | 'expired' | 'success'>('awaiting-session');
     const [password, setPassword] = useState('');
@@ -31,34 +31,20 @@ export default function ResetPasswordPage() {
     const [error, setError] = useState('');
     const [submitting, setSubmitting] = useState(false);
 
+    const [owner, setOwner] = useState<string>();
     useEffect(() => {
-        // Check if a recovery session is already present (common when landing here
-        // directly from the email link), and also subscribe to PASSWORD_RECOVERY.
         let cancelled = false;
-
-        supabase.auth.getSession().then(({ data }) => {
+        void authReturn.then(result => {
             if (cancelled) return;
-            if (data.session) {
+            if (result?.intent === 'recovery') {
+                setOwner(result.owner);
                 setState('ready');
+            } else {
+                window.history.replaceState(window.history.state, '', '/auth/reset-password');
+                setState('expired');
             }
         });
-
-        const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-            if (event === 'PASSWORD_RECOVERY' || (event === 'SIGNED_IN' && session)) {
-                setState('ready');
-            }
-        });
-
-        // If we're still waiting after 6s, the link is probably stale.
-        const t = setTimeout(() => {
-            setState((current) => (current === 'awaiting-session' ? 'expired' : current));
-        }, 6000);
-
-        return () => {
-            cancelled = true;
-            clearTimeout(t);
-            subscription.unsubscribe();
-        };
+        return () => { cancelled = true; };
     }, []);
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -75,10 +61,15 @@ export default function ResetPasswordPage() {
 
         setSubmitting(true);
         try {
+            const { data } = await supabase.auth.getSession();
+            if (!owner || owner !== user?.id || owner !== data.session?.user.id) {
+                setState('expired');
+                return;
+            }
             await updatePassword(password);
             setState('success');
             // Small delay so the user sees the success state before we navigate.
-            setTimeout(() => router.push('/'), 1500);
+            setTimeout(() => router.replace('/'), 1500);
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Failed to update password.');
         } finally {
@@ -104,10 +95,10 @@ export default function ResetPasswordPage() {
                             This reset link looks expired or invalid. Request a new one from the sign-in screen.
                         </p>
                         <Link
-                            href="/"
+                            href="/?login=true"
                             className="inline-block px-5 py-2.5 rounded-full text-sm font-bold text-black bg-white hover:bg-white/90 transition-colors"
                         >
-                            Back to home
+                            Return to sign in
                         </Link>
                     </div>
                 )}

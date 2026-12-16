@@ -6,6 +6,7 @@ import { apiFetch } from '@/utils/api';
 import { supabase } from '@/services/supabase';
 import { convertAnonymousToRealAccount } from '@/services/auth';
 import { TRIAL_SESSION_LIMIT } from '@/services/subscriptionManager';
+import { setAuditMode, cancelTipTimer } from '@/utils/measurement';
 import { identifyUser, trackEvent, AnalyticsEvents, resetUser } from '@/utils/analytics';
 import type { User } from '@supabase/supabase-js';
 
@@ -129,8 +130,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event === 'SIGNED_OUT') rememberDraft();
       const current = event === 'SIGNED_OUT' ? null : session?.user;
       if (!current && event !== 'SIGNED_OUT' && event !== 'INITIAL_SESSION') return;
+      setAuditMode(Boolean(current?.app_metadata?.pitcht_audit_run));
       if (owner.current !== current?.id || event === 'SIGNED_OUT') {
         requestId.current++;
+        cancelTipTimer();
         if (owner.current) resetUser();
         setPlan(undefined);
         owner.current = current?.id;

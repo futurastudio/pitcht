@@ -17,7 +17,7 @@ export default function TermsOfServicePage() {
           </Link>
           <h1 className="text-4xl font-bold text-white mb-4">Terms of Service</h1>
           <p className="text-gray-400">
-            Last Updated: December 9, 2024
+            Clarified December 15, 2026
           </p>
         </div>
 
@@ -89,7 +89,7 @@ export default function TermsOfServicePage() {
               <li>AI-driven analysis and feedback on your interview performance</li>
               <li>Eye tracking and facial analysis during recordings</li>
               <li>Historical session tracking and progress monitoring</li>
-              <li>Premium features including unlimited sessions and advanced analytics</li>
+              <li>Unlimited practice sessions with Pro</li>
             </ul>
             <p className="text-sm text-gray-400">
               We reserve the right to modify, suspend, or discontinue any aspect of the Service at any time
@@ -158,19 +158,20 @@ export default function TermsOfServicePage() {
           {/* Payment Terms */}
           <section>
             <h2 className="text-2xl font-semibold text-white mb-4">7. Payment Terms and Subscriptions</h2>
-            <h3 className="text-xl font-semibold text-purple-400 mb-3">7.1 Free Trial</h3>
+            <p className="mb-4">This clarification preserves existing commitments, including any refund rights that already apply to your purchase.</p>
+            <h3 className="text-xl font-semibold text-purple-400 mb-3">7.1 Free practice</h3>
             <p className="mb-4">
-              New users receive a free trial period with limited features. Trial limitations include:
+              Each free account includes three completed practice sessions in total. No payment card is required.
             </p>
             <ul className="list-disc list-inside space-y-2 ml-4 mb-4">
-              <li>Limited number of practice sessions</li>
-              <li>Basic feedback and analysis</li>
-              <li>Session history limited to recent sessions</li>
+              <li>A session counts when you finish it. You can resume unfinished practice from History.</li>
+              <li>Retries and follow-up questions within a session count together as one session.</li>
+              <li>You can still review saved answers in History after using your free sessions.</li>
             </ul>
 
             <h3 className="text-xl font-semibold text-purple-400 mb-3">7.2 Premium Subscription</h3>
             <p className="mb-4">
-              Premium subscriptions provide access to unlimited features. Subscription options include:
+              Pro includes unlimited practice sessions. Choose monthly or annual billing.
             </p>
             <ul className="list-disc list-inside space-y-2 ml-4 mb-4">
               <li><strong>Monthly Plan:</strong> Billed monthly, cancel anytime</li>
@@ -183,12 +184,12 @@ export default function TermsOfServicePage() {
               <li>Subscriptions automatically renew unless canceled before the renewal date</li>
               <li>You authorize us to charge your payment method on each renewal date</li>
               <li>Prices are subject to change with 30 days&apos; notice</li>
-              <li>All fees are non-refundable except as required by law</li>
+              <li>See section 7.5 for refunds, including exceptions for technical failures and applicable law.</li>
             </ul>
 
             <h3 className="text-xl font-semibold text-purple-400 mb-3">7.4 Cancellation</h3>
             <p className="mb-4">
-              You may cancel your subscription at any time from your account settings. Cancellation will take
+              To cancel at any time, open Settings, choose Manage existing billing and complete cancellation in Stripe. Cancellation will take
               effect at the end of your current billing period. You will retain access to premium features
               until the end of the paid period.
             </p>
@@ -212,7 +213,8 @@ export default function TermsOfServicePage() {
             </p>
             <ul className="list-disc list-inside space-y-2 ml-4">
               <li>You consent to the collection and processing of your data as described in the Privacy Policy</li>
-              <li>You may delete your account and data at any time from account settings</li>
+              <li>You may request account and data deletion at any time in Settings. Our team reviews each request.</li>
+              <li>A deletion request does not cancel a subscription. Cancel separately under Manage existing billing to stop renewals.</li>
               <li>We retain deleted data for up to 30 days before permanent deletion</li>
               <li>You can export your data in machine-readable format upon request</li>
             </ul>
@@ -283,7 +285,7 @@ export default function TermsOfServicePage() {
             <h2 className="text-2xl font-semibold text-white mb-4">12. Termination</h2>
             <h3 className="text-xl font-semibold text-purple-400 mb-3">12.1 Termination by You</h3>
             <p className="mb-4">
-              You may terminate your account at any time by deleting it from your account settings. Upon
+              You may request termination at any time using Request account deletion in Settings. We review the request manually. Upon
               termination, your access to the Service will cease, and your data will be deleted within 30 days.
             </p>
 
@@ -347,7 +349,7 @@ export default function TermsOfServicePage() {
             </ul>
             <p>
               Your continued use of the Service after changes constitutes acceptance of the updated Terms.
-              If you do not agree to the changes, you must stop using the Service and delete your account.
+              If you do not agree to the changes, you must stop using the Service and request account deletion.
             </p>
           </section>
 

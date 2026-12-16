@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Recording } from '@/context/InterviewContext';
 import { supabase } from '@/services/supabase';
 import { trackEvent } from '@/utils/analytics';
+import { takeTipTime } from '@/utils/measurement';
 import { coachingTip } from '@/utils/takes';
 import { RotateCcw, Check, Play } from 'lucide-react';
 
@@ -54,8 +55,11 @@ export default function AnswerCoach({ question, takes, onRetry, onFinish, onFoll
     useEffect(() => {
         if (!latest.coach || viewed.current) return;
         viewed.current = true;
-        trackEvent('coaching_viewed', { take: takes.length, seconds: Math.max(0, Math.round((Date.now() - latest.timestamp) / 1000)) });
-    }, [latest, takes.length]);
+        trackEvent('coaching_viewed', {
+            take: takes.length, seconds_to_tip: takes.length === 1 ? takeTipTime() : undefined,
+            has_evidence: Boolean(tip?.evidence), has_follow_up: Boolean(tip?.followUp && onFollowUp),
+        });
+    }, [latest, takes.length, tip, onFollowUp]);
 
     return (
         <main className="min-h-dvh bg-gradient-to-b from-slate-900 to-zinc-950 px-5 py-9 text-white sm:py-14">
