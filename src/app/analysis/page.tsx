@@ -1,6 +1,7 @@
 'use client';
 
-import { isAudioPath } from '@/utils/recording';
+import { isAudioPath, isAccountRecording } from '@/utils/recording';
+import RecordingReview from '@/components/RecordingReview';
 import TakeChanges from '@/components/TakeChanges';
 
 import { extractSpeech } from '@/utils/retryAudio';
@@ -107,7 +108,6 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
 
     const requestedTake = useSearchParams().get('take');
     const [selectedId, setSelectedId] = useState<string | null>(requestedTake);
-    const [videoSrc, setVideoSrc] = useState<string | null>(null);
     const [feedback, setFeedback] = useState<GenerateFeedbackResponse | null>(null);
     const [isGeneratingFeedback, setIsGeneratingFeedback] = useState(false);
     const [feedbackError, setFeedbackError] = useState<string | null>(null);
@@ -115,7 +115,6 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
     const [openExamples, setOpenExamples] = useState<Record<number, boolean>>({});
     const [isRetryingTranscription, setIsRetryingTranscription] = useState(false);
     const [retryError, setRetryError] = useState<string | null>(null);
-    const [isVideoExpanded, setIsVideoExpanded] = useState(false);
     // Paywall state — gates "Practice Again" for free-tier users who've used their lifetime session.
     // Premium/trialing users skip this entirely. See runPracticeAgain below.
     const [showPaywall, setShowPaywall] = useState(false);
@@ -255,32 +254,6 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
             router.replace('/history');
         }
     }, [authLoading, isHydrating, user, hydratedRecordings, hasRecordings, sessionIdParam, router]);
-
-    useEffect(() => {
-        let cancelled = false;
-        const loadVideo = async () => {
-            setVideoSrc('');
-            // Use only the signed account recording, including in older desktop clients.
-            const path = selectedRecording?.videoUrl;
-            if (!user || !path?.startsWith(`${user.id}/`)) return;
-            try {
-                const { supabase } = await import('@/services/supabase');
-                const { data, error } = await supabase.storage
-                    .from('recordings')
-                    .createSignedUrl(path, 3600);
-                if (error) {
-                    console.error('Failed to load video from Supabase:', error);
-                } else if (!cancelled && data) {
-                    setVideoSrc(data.signedUrl);
-                }
-            } catch (error) {
-                console.error('Error loading video:', error);
-            }
-        };
-
-        void loadVideo();
-        return () => { cancelled = true; };
-    }, [selectedRecording, user]);
 
     // Never display a late response for a previously selected answer.
     useEffect(() => {
@@ -441,7 +414,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
 
     // Retry transcription for a recording that failed to transcribe
     const retryTranscription = async (recording: Recording) => {
-        if (!recording.recordingId || !recording.videoUrl) {
+        if (!recording.recordingId || !isAccountRecording(user?.id, recording.videoUrl)) {
             setRetryError('Cannot retry — recording data is missing.');
             return;
         }
@@ -575,7 +548,6 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                                             if (selectedRecording === rec) return;
                                             setSelectedId(rec.recordingId ?? null);
                                             setRetryError(null);
-                                            setVideoSrc(null);
                                             setFeedback(null);
                                             setFeedbackError(null);
                                             setIsGeneratingFeedback(false);
@@ -1136,44 +1108,11 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                             </div>
                         )}
 
-                        {/* Collapsible Video Player */}
                         {selectedRecording?.questionId && <TakeChanges transcripts={recordings
                             .slice(0, recordings.indexOf(selectedRecording) + 1)
                             .filter(row => row.questionId === selectedRecording.questionId).map(row => row.transcript)} />}
-                        {selectedRecording && videoSrc && (
-                            <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-                                <button
-                                    onClick={() => setIsVideoExpanded(prev => !prev)}
-                                    className="w-full flex items-center justify-between bg-white/5 hover:bg-white/8 border border-white/10 rounded-2xl px-5 py-3.5 transition-all duration-200 group"
-                                >
-                                    <div className="flex items-center gap-3">
-                                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-white/50">
-                                            <polygon points="23 7 16 12 23 17 23 7"></polygon>
-                                            <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
-                                        </svg>
-                                        <span className="text-sm font-medium text-white/70 group-hover:text-white/90 transition-colors">
-                                            {isVideoExpanded ? 'Hide Recording' : 'Review Recording'}
-                                        </span>
-                                    </div>
-                                    <svg
-                                        className={`w-4 h-4 text-white/40 transition-transform duration-200 ${isVideoExpanded ? 'rotate-180' : ''}`}
-                                        fill="none" stroke="currentColor" viewBox="0 0 24 24"
-                                    >
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                                    </svg>
-                                </button>
-
-                                {isVideoExpanded && (
-                                    <div className="mt-2 rounded-2xl overflow-hidden border border-white/10 animate-in fade-in slide-in-from-top-2 duration-200">
-                                        {isAudioPath(selectedRecording.videoUrl) ? <audio controls src={videoSrc} className="w-full" /> : <video
-                                            src={videoSrc}
-                                            controls
-                                            className="w-full max-h-[360px] bg-black"
-                                        />}
-                                    </div>
-                                )}
-                            </div>
-                        )}
+                        {selectedRecording && <RecordingReview userId={user?.id} path={selectedRecording.videoUrl}
+                          hasTranscript={Boolean(selectedRecording.transcript)} />}
 
                         {/* Transcript Viewer */}
                         {selectedRecording && selectedRecording.transcript ? (

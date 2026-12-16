@@ -1,6 +1,6 @@
 'use client';
 
-import { isAudioPath } from '@/utils/recording';
+import RecordingReview from '@/components/RecordingReview';
 import TakeChanges from '@/components/TakeChanges';
 
 import React, { useEffect, useState } from 'react';
@@ -10,7 +10,7 @@ import { useRouter } from 'next/navigation';
 import { Briefcase, GraduationCap, TrendingUp, Target, Sparkles, BarChart3, BookOpen, Lightbulb, ListChecks, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useInterview } from '@/context/InterviewContext';
-import { getSessionDetails, getVideoUrl } from '@/services/sessionManager';
+import { getSessionDetails } from '@/services/sessionManager';
 import { canUserStartSession } from '@/services/subscriptionManager';
 import TranscriptViewer from '@/components/TranscriptViewer';
 import PaywallModal from '@/components/PaywallModal';
@@ -72,10 +72,8 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
   const { repeatSession } = useInterview();
   const [session, setSession] = useState<SessionDetails | null>(null);
   const [selectedRecording, setSelectedRecording] = useState<Recording | null>(null);
-  const [videoSrc, setVideoSrc] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [openExamples, setOpenExamples] = useState<Record<number, boolean>>({});
-  const [isVideoExpanded, setIsVideoExpanded] = useState(false);
   // Paywall state — gates "Practice Again" for free-tier users who've used all
   // their trial sessions. Pro / trialing users never see this. See handler below.
   const [showPaywall, setShowPaywall] = useState(false);
@@ -114,24 +112,6 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
 
     fetchSession();
   }, [id, user]);
-
-  // Load video when recording selected
-  useEffect(() => {
-    let cancelled = false;
-    const loadVideo = async () => {
-      if (user && selectedRecording?.video_url?.startsWith(user.id + '/')) {
-        try {
-          const signedUrl = await getVideoUrl(selectedRecording.video_url);
-          if (!cancelled) setVideoSrc(signedUrl);
-        } catch (error) {
-          console.error('Failed to load video:', error);
-        }
-      }
-    };
-
-    void loadVideo();
-    return () => { cancelled = true; };
-  }, [selectedRecording, user]);
 
   if (loading || isLoading || !user) {
     return (
@@ -253,7 +233,6 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                       key={rec.id}
                       onClick={() => {
                         if (rec === selectedRecording) return;
-                        setVideoSrc(null);
                         setSelectedRecording(rec);
                       }}
                       className={`w-full text-left p-3.5 rounded-xl border transition-all duration-200 group ${
@@ -674,41 +653,8 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
             {selectedRecording?.question_id && <TakeChanges transcripts={session.recordings
               .slice(0, session.recordings.indexOf(selectedRecording) + 1)
               .filter(row => row.question_id === selectedRecording.question_id).map(row => row.transcript)} />}
-            {/* Collapsible Video Player */}
-            {selectedRecording && videoSrc && (
-              <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-                <button
-                  onClick={() => setIsVideoExpanded(prev => !prev)}
-                  className="w-full flex items-center justify-between bg-white/5 hover:bg-white/8 border border-white/10 rounded-2xl px-5 py-3.5 transition-all duration-200 group"
-                >
-                  <div className="flex items-center gap-3">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-white/50">
-                      <polygon points="23 7 16 12 23 17 23 7"></polygon>
-                      <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
-                    </svg>
-                    <span className="text-sm font-medium text-white/70 group-hover:text-white/90 transition-colors">
-                      {isVideoExpanded ? 'Hide Recording' : 'Review Recording'}
-                    </span>
-                  </div>
-                  <svg
-                    className={`w-4 h-4 text-white/40 transition-transform duration-200 ${isVideoExpanded ? 'rotate-180' : ''}`}
-                    fill="none" stroke="currentColor" viewBox="0 0 24 24"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                  </svg>
-                </button>
-
-                {isVideoExpanded && (
-                  <div className="mt-2 rounded-2xl overflow-hidden border border-white/10 animate-in fade-in slide-in-from-top-2 duration-200">
-                    {isAudioPath(selectedRecording.video_url) ? <audio controls src={videoSrc} className="w-full" /> : <video
-                      src={videoSrc}
-                      controls
-                      className="w-full max-h-[360px] bg-black"
-                    />}
-                  </div>
-                )}
-              </div>
-            )}
+            {selectedRecording && <RecordingReview userId={user?.id} path={selectedRecording.video_url}
+              hasTranscript={Boolean(selectedRecording.transcript)} />}
 
             {/* Transcript Viewer */}
             {selectedRecording && selectedRecording.transcript && (
