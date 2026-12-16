@@ -4,6 +4,7 @@
  */
 
 import { captureIssue } from '@/utils/recording';
+import { matchesReturn, returnIntent } from '@/utils/authReturn';
 import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -28,12 +29,30 @@ if (!supabaseUrl || !supabaseAnonKey) {
  * autoRefreshToken: true — silently refreshes the JWT before it expires so
  * users are never kicked out mid-session.
  */
+const intent = typeof window === 'undefined' ? undefined : returnIntent(window.location);
+
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
     detectSessionInUrl: true,
   },
+});
+
+// Subscribe during client creation so React hydration cannot miss the initial
+// redirect event. An existing browser session alone never completes a return.
+export const authReturn = new Promise<{ intent: 'google' | 'recovery'; owner: string } | null>(resolve => {
+  if (!intent) return resolve(null);
+  const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+    if (!session || !matchesReturn(intent, event, session.user.app_metadata?.provider)) return;
+    clearTimeout(timeout);
+    subscription.unsubscribe();
+    resolve({ intent, owner: session.user.id });
+  });
+  const timeout = setTimeout(() => {
+    subscription.unsubscribe();
+    resolve(null);
+  }, 15_000);
 });
 
 /**

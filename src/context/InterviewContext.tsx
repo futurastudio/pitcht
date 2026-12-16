@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import * as Sentry from '@sentry/nextjs';
+import { cancelTipTimer } from '@/utils/measurement';
 import { trackEvent, AnalyticsEvents } from '@/utils/analytics';
 import { useAuth } from '@/context/AuthContext';
 import { createSession, getSessionDetails, saveRecording as saveRecordingToSupabase } from '@/services/sessionManager';
@@ -107,6 +108,7 @@ function AccountInterview({ children }: { children: ReactNode }) {
                     .sort((a, b) => a.position - b.position)
                     .map(q => ({ id: q.id, text: q.question_text, type: q.question_type, difficulty: q.difficulty }));
                 setSessionId(session.id);
+                cancelTipTimer();
                 trackEvent('practice_resumed', { mode: restoredQuestions.length === 1 ? 'single' : 'mock' });
                 setSessionType(session.session_type);
                 setSessionContext(session.context || '');

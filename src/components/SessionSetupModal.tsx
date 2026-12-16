@@ -2,6 +2,8 @@
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import { startTipTimer } from '@/utils/measurement';
+import { trackEvent } from '@/utils/analytics';
 import { practiceContext } from '@/utils/coaching';
 import { MAX_CONTEXT_CHARS } from '@/utils/practiceLimits';
 import type { PracticeDraft } from '@/utils/practiceDraft';
@@ -51,6 +53,8 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
      * Only called once auth + paywall checks have passed.
      */
     const runGenerate = useCallback(async (contextValue: string) => {
+        if (single) startTipTimer();
+        trackEvent('practice_requested', { mode: single ? 'single' : 'mock', session_type: sessionType });
         setIsGenerating(true);
         setError(null);
 

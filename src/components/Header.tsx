@@ -12,14 +12,14 @@ import SignupModal from './SignupModal';
 // component (and Suspense-wrapped below) because useSearchParams opts the
 // host page out of static prerendering — keeping it here means callers
 // don't need their own Suspense boundary.
-function SignupParamWatcher({ onTrigger }: { onTrigger: () => void }) {
+function SignupParamWatcher({ onTrigger }: { onTrigger: (login: boolean) => void }) {
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
 
   useEffect(() => {
-    if (searchParams.get('signup') === 'true') {
-      onTrigger();
+    if (searchParams.get('signup') === 'true' || searchParams.get('login') === 'true') {
+      onTrigger(searchParams.get('login') === 'true');
       router.replace(pathname, { scroll: false });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -38,8 +38,8 @@ export default function Header() {
     <>
       <Suspense fallback={null}>
         <SignupParamWatcher
-          onTrigger={() => {
-            if (!user) setShowSignup(true);
+          onTrigger={login => {
+            if (!user) { if (login) setShowLogin(true); else setShowSignup(true); }
           }}
         />
       </Suspense>

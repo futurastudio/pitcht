@@ -1,3 +1,4 @@
+import { billingReceipt } from '@/utils/billingReceipt';
 import type Stripe from 'stripe';
 import { getBilling } from '@/services/billingServer';
 import { syncEvent } from '@/services/billingSync';
@@ -20,6 +21,7 @@ export async function POST(request: Request) {
       return Response.json({ error: 'Invalid signature' }, { status: 400 });
     }
     const result = await syncEvent(billing, event);
+    console.info('pitcht-billing-v1', JSON.stringify(billingReceipt(event.type, result)));
     if (result?.changed) {
       // Only report durable state transitions. Never send cardholder details or payment URLs.
       const action = result.status === 'canceled' ? 'subscription_cancelled'
@@ -33,7 +35,8 @@ export async function POST(request: Request) {
     return Response.json({ received: true });
   } catch {
     // Stripe retries unconfirmed writes. Never echo raw webhook bodies or database errors.
-    console.error('[billing] Stripe reconciliation failed', event?.type, event?.id);
+    if (event) console.error('pitcht-billing-v1', JSON.stringify(billingReceipt(event.type, undefined, true)));
+    else console.error('[billing] Could not initialize webhook handler');
     return Response.json({ error: 'Reconciliation unavailable' }, { status: 503 });
   }
 }

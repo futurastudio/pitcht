@@ -1,6 +1,7 @@
 // Against a local production build compiled with NEXT_PUBLIC_SUPABASE_URL=https://fixture.supabase.co
 // and dummy keys only. Run node tests/browser/practice.mjs 3284 [--full].
 // The test blocks off-device requests and supplies its own canvas and tone.
+import { gunzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 const port = Number(process.argv[2] || 3284);
@@ -31,6 +32,7 @@ const auth = {
   expires_in: 3600,
   expires_at: Math.floor(Date.now() / 1000) + 3600,
 };
+const events = [];
 const db = { sessions: [], questions: [], recordings: [], analyses: [] };
 let count = 0,
   completions = 0,
@@ -57,7 +59,17 @@ async function mock(route) {
       json: obj,
       headers: { 'Access-Control-Allow-Origin': '*', ...headers },
     });
-  if (m === 'OPTIONS') return json({});
+  if (m === 'OPTIONS') return json({}, 200, {'Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'GET,POST,OPTIONS'});
+  if (url.hostname === 'fixture.i.posthog.com') {
+    if (m === 'POST' && /\/(e|batch)\/?$/.test(p)) {
+      const raw = req.postDataBuffer();
+      try {
+        const data = JSON.parse((raw[0] === 31 ? gunzipSync(raw) : raw).toString());
+        events.push(...[data].flat());
+      } catch { errors.push('Unknown fixture analytics format'); }
+    }
+    return json({});
+  }
   if (url.origin === origin && p.startsWith('/_vercel'))
     return route.fulfill({ contentType: 'application/javascript', body: '' });
   if (url.origin === origin && !p.startsWith('/api/')) return route.continue();
@@ -314,6 +326,16 @@ async function mock(route) {
       await click(/Preview camera and mic/);
       await record();
       await expect(/Name your personal contribution/);
+      if (process.argv.includes('--metrics')) {
+        for (let i=0; i<35 && !events.some(e => e.event === 'coaching_viewed'); i++) await page.waitForTimeout(200);
+        console.log('Observed metrics', events.map(e=>e.event));
+        const tips=events.filter(e=>e.event==='coaching_viewed');
+        assert.equal(tips.length,1);
+        assert.equal(events.filter(e=>e.event==='practice_requested').length,1);
+        assert.ok(tips[0].properties.seconds_to_tip > 0);
+        assert.ok(tips[0].properties.distinct_id);
+        assert.doesNotMatch(JSON.stringify(events), /a club project|fixture@example|checklist|\$current_url|\$pathname|\$referrer|\/interview|\$initial_|access_token/);
+      }
       assert.equal(db.sessions.length, 1);
       assert.equal(observed[0].mode, 'single');
       assert.ok(observed[0].context.includes('a club project'));

@@ -594,7 +594,10 @@ export default function InterviewPage() {
             }
             captured = undefined;
 
-            trackEvent('answer_saved', { mode: single ? 'single' : 'mock' });
+            trackEvent('answer_saved', {
+                mode: single ? 'single' : 'mock',
+                take: sameQuestionTakes(recordings, currentQuestion.id).length + 1,
+            });
             if (single) {
                 setRetrying(false);
                 return;

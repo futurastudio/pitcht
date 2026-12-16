@@ -22,7 +22,7 @@ export default function PrivacyPolicyPage() {
             Privacy Policy
           </h1>
           <p className="text-white/60">
-            Last Updated: February 15, 2026
+            Clarified December 15, 2026
           </p>
         </div>
 
@@ -143,10 +143,19 @@ export default function PrivacyPolicyPage() {
               </div>
 
               <div>
+                <h4 className="font-semibold text-white/90 mb-1">Usage analytics</h4>
+                <p className="text-sm text-white/60">
+                  We use PostHog to count steps such as starting practice, seeing feedback and retrying an answer.
+                  We use device and account identifiers to connect related events. We do not send your
+                  recordings, transcripts or job descriptions to PostHog.
+                </p>
+              </div>
+
+              <div>
                 <h4 className="font-semibold text-white/90 mb-1">Video Analysis Tools</h4>
                 <p className="text-sm text-white/60">
-                  Client-side eye tracking and face analysis. Processing happens entirely in your browser—no
-                  data is transmitted to external servers.
+                  Eye tracking and face analysis run in your browser when available. We store the recording and
+                  resulting performance metrics in your account for review.
                 </p>
               </div>
             </div>
@@ -199,7 +208,8 @@ export default function PrivacyPolicyPage() {
               </div>
               <div className="flex items-start gap-2">
                 <span className="text-white/40 mt-1">•</span>
-                <span><strong className="text-white/90">Delete</strong> your account and data</span>
+                <span><strong className="text-white/90">Request deletion</strong> of your account and data in Settings.
+                  Our team reviews requests manually. To stop renewals, cancel separately through Manage existing billing.</span>
               </div>
               <div className="flex items-start gap-2">
                 <span className="text-white/40 mt-1">•</span>
