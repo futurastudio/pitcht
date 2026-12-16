@@ -1,5 +1,7 @@
 'use client';
 
+import { isAudioPath } from '@/utils/recording';
+import TakeChanges from './TakeChanges';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import type { Recording } from '@/context/InterviewContext';
@@ -29,7 +31,8 @@ function Take({ take, index }: { take: Recording; index: number }) {
                     <Play size={14} /> Replay
                 </button>}
             </div>
-            {replay && <video controls playsInline className="mt-3 w-full rounded-xl" src={replay} onError={() => { setFailed(true); setReplay(''); }} />}
+            {replay && isAudioPath(take.videoUrl) && <audio controls className="mt-3 w-full" src={replay} onError={() => { setFailed(true); setReplay(''); }} />}
+            {replay && !isAudioPath(take.videoUrl) && <video controls playsInline className="mt-3 w-full rounded-xl" src={replay} onError={() => { setFailed(true); setReplay(''); }} />}
             {failed && <p role="alert">Replay unavailable. Try again.</p>}
             <p className="mt-2 text-xs text-white/65">{take.wordsPerMinute ?? '—'} words/min · {take.fillerWordCount ?? '—'} fillers</p>
             <p className="mt-4 max-h-56 overflow-auto whitespace-pre-wrap text-sm leading-6 text-white/90 [overflow-wrap:anywhere]">{take.transcript || (take.processing ? 'Transcribing…' : 'Transcript unavailable')}</p>
@@ -69,6 +72,8 @@ export default function AnswerCoach({ question, takes, onRetry, onFinish, onFoll
                     <span className="flex items-center gap-2 text-emerald-200"><Check size={16} /> Take {takes.length} saved</span>
                 </div>
                 <h1 className="text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">{question}</h1>
+                <TakeChanges transcripts={takes.map(t => t.transcript)}
+                    goal={coachingTip(takes[takes.length - 2]?.coach?.improvements)?.suggestion} />
                 <section aria-live="polite" className="rounded-3xl border border-sky-200/25 bg-sky-200/10 p-6 backdrop-blur-xl">
                     {tip ? <>
                         <h2 className="text-xs font-semibold uppercase tracking-widest text-sky-200">Try this on your next take</h2>
@@ -84,7 +89,7 @@ export default function AnswerCoach({ question, takes, onRetry, onFinish, onFoll
                     </button>
                     <button disabled={saving} className="rounded-full border border-white/25 px-5 py-3 text-sm font-semibold disabled:opacity-50" onClick={onFinish}>{saving ? 'Saving…' : 'Finish & review'}</button>
                 </div>
-                <p className="text-sm text-white/70">All takes count as one session when you finish. A retry or follow-up reopens the camera preview. You can return from History.</p>
+                <p className="text-sm text-white/70">All takes count as one session when you finish. A retry or follow-up turns your {isAudioPath(latest.videoUrl) ? 'microphone' : 'camera and microphone'} back on for preview. You can return from History.</p>
                 {tip?.followUp && onFollowUp && <aside className="rounded-2xl border border-white/15 p-5">
                     <p className="mb-2 text-xs uppercase tracking-widest text-sky-200">Optional follow-up</p>
                     <p>{tip.followUp}</p>

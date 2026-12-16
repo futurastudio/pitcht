@@ -65,6 +65,11 @@ test('cleanup requires the UUID, exact synthetic identity and a server-controlle
     assert.throws(() => verifyIdentity(value, account));
   }
   assert.equal(ownsClip(path, userId, sessionId), true);
+  for (const suffix of ['audio.webm', 'mp4', 'm4a']) {
+    assert.equal(ownsClip(path.replace('webm',suffix), userId, sessionId), true);
+    assert.equal(ownsClip(path.replace('webm',suffix), runId, sessionId), false);
+  }
+  assert.equal(ownsClip(path.replace('webm','audio.webm.other'), userId, sessionId), false);
   assert.equal(ownsClip(path, userId, runId), false);
   assert.equal(ownsClip(path.replace(clip, '../' + clip), userId, sessionId), false);
 });

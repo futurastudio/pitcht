@@ -7,9 +7,11 @@ import { useAuth } from '@/context/AuthContext';
 import SessionSetupModal from '@/components/SessionSetupModal';
 import PaywallModal from '@/components/PaywallModal';
 import { takeDraft, type PracticeDraft } from '@/utils/practiceDraft';
-import { nextPractice, type PracticeSummary, localDay, daysToGo } from '@/utils/dashboard';
+import { nextPractice, type PracticeSummary, localDay, daysToGo, practicePlan } from '@/utils/dashboard';
 import { TRIAL_SESSION_LIMIT } from '@/utils/practiceLimits';
 import { supabase } from '@/services/supabase';
+import PracticeExample from '@/components/PracticeExample';
+import { trackEvent } from '@/utils/analytics';
 import Header from '@/components/Header';
 
 const paths = [
@@ -21,14 +23,16 @@ const paths = [
     description: 'Rehearse your opening, explain a tough idea and make your ask.' },
 ] as const;
 
-function Upcoming({ owner }: { owner: string }) {
-  const key = 'pitcht_date_' + owner;
+type PracticeProps = { role: PracticeDraft['type']; onTry: (topic: string, goal?: string) => void };
+function Upcoming({ owner, role, onTry }: PracticeProps & { owner: string }) {
+  const key = (role === 'presentation' ? 'pitcht_talk_date_' : 'pitcht_date_') + owner;
   const [{ initialDate, disabled }] = useState(() => {
     try {
       const stored = localStorage.getItem(key);
       return { initialDate: stored && daysToGo(localDay(), stored) != null ? stored : '', disabled: false };
     } catch { return { initialDate: '', disabled: true }; }
   });
+  const [topic, setTopic] = useState('');
   const [date, setDate] = useState(initialDate);
   const [localOnly, setLocalOnly] = useState(disabled);
   const [today, setToday] = useState(localDay);
@@ -38,6 +42,8 @@ function Upcoming({ owner }: { owner: string }) {
     return () => window.removeEventListener('focus', refresh);
   }, [key]);
   const days = daysToGo(today, date);
+  const plan = practicePlan(role, days);
+  const talk = role === 'presentation';
   const change = (value: string) => {
     setDate(value);
     try {
@@ -46,22 +52,41 @@ function Upcoming({ owner }: { owner: string }) {
     } catch { setLocalOnly(true); }
   };
   return (
-    <div className="flex flex-wrap items-center gap-4 rounded-3xl border border-white/15 bg-white/[0.055] px-5 py-4">
+    <section className="rounded-3xl border border-white/15 bg-white/[0.055] px-5 py-4">
+      <div className="flex flex-wrap items-center gap-4">
       <CalendarDays size={22} className="text-sky-200" />
       <div className="min-w-40 flex-1">
-        <label htmlFor="next-date" className="font-medium">{days == null ? 'Your next interview' :
-          days === 0 ? 'Interview today' : days === 1 ? 'Interview tomorrow' : days + ' days until your interview'}</label>
+        <label htmlFor="next-date" className="font-medium">{days == null ? (talk ? 'Your next talk' : 'Your next interview') :
+          days === 0 ? (talk ? 'Talk today' : 'Interview today') : days === 1 ? (talk ? 'Talk tomorrow' : 'Interview tomorrow') :
+            days + (talk ? ' days until your talk' : ' days until your interview')}</label>
         <p className="mt-1 text-xs text-white/65">{date && days == null ? 'Choose today or a future date.' :
           localOnly ? 'Available until you leave this page.' : 'Date saved on this device only. No reminders sent.'}</p>
       </div>
       <input type="date" min={today} id="next-date" value={date} onChange={e => change(e.target.value)}
         className="min-h-11 max-w-full rounded-xl border border-white/20 bg-white/5 px-3 text-sm [color-scheme:dark]" />
       {date && <button onClick={() => change('')} className="min-h-11 text-xs text-white/75 underline">Clear</button>}
-    </div>
+      </div>
+      {days != null && <div className="mt-4 grid gap-4 border-t border-white/10 pt-4 md:grid-cols-[1fr_18rem]">
+        <div className="text-sm leading-relaxed">
+          <h2 className="font-semibold text-sky-200">{plan.title}</h2>
+          <p className="mt-1 text-white/90">{plan.task}</p><p className="text-white/65">{plan.next}</p>
+        </div>
+        <div>
+          <label htmlFor="plan-topic" className="text-sm">{talk ? 'Topic and audience' : 'Target role'} · optional</label>
+          <input id="plan-topic" type="text" maxLength={120} value={topic} onChange={e => setTopic(e.target.value)}
+            placeholder={talk ? 'Student council pitch' : 'e.g. Data analyst'}
+            className="mt-1 min-h-11 w-full rounded-xl border border-white/20 bg-black/20 px-3 text-sm"/>
+          <button className="mt-2 min-h-10 text-sm font-medium text-sky-200 underline underline-offset-4" onClick={() => {
+            trackEvent('practice_plan_selected', {session_type: role});
+            onTry(topic.trim(), plan.task);
+          }}>Review today’s practice →</button>
+        </div>
+      </div>}
+    </section>
   );
 }
 
-function PracticeCard({ owner }: { owner?: string }) {
+function PracticeCard({ owner, role, onTry }: PracticeProps & { owner?: string }) {
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [summary, setSummary] = useState<PracticeSummary>({});
   const [retry, setRetry] = useState(0);
@@ -86,14 +111,7 @@ function PracticeCard({ owner }: { owner?: string }) {
     return () => { cancelled = true; };
   }, [owner, retry]);
 
-  const sample = <>
-    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-sky-200">Sample question</p>
-    <p className="mt-4 text-xl font-medium leading-snug tracking-tight sm:text-2xl">“Tell me about a time you helped a group get unstuck.”</p>
-    <div className="mt-5 border-t border-white/15 pt-4 text-sm leading-6 text-white/80">
-      <p className="text-white/65">“We figured it out.”</p>
-      <p className="mt-1"><span className="font-semibold text-sky-200">Coach</span> · What did you personally try, and what changed?</p>
-    </div>
-  </>;
+  const sample = <PracticeExample key={role} role={role} onTry={onTry} />;
 
   return (
     <aside className="relative overflow-hidden rounded-[1.75rem] border border-white/20 bg-white/[0.075] p-6 shadow-2xl backdrop-blur-xl sm:p-8">
@@ -132,10 +150,11 @@ export default function Dashboard() {
   }, [user, refreshSubscriptionStatus]);
 
   const blocked = Boolean(user && !plan.isPremium && !plan.isTrialing && !plan.canStartSession);
-  const start = (type: PracticeDraft['type'], single: boolean) => {
+  const start = (type: PracticeDraft['type'], single: boolean, context = '', experience = '') => {
     if (blocked) setPaywall(true);
-    else setDraft({ type, single, context: '', experience: '' });
+    else setDraft({ type, single, context, experience });
   };
+  const tryTopic = (topic: string, goal?: string) => start(role, true, topic, goal);
   const active = paths.find(p => p.id === draft?.type);
   const remaining = Math.max(0, TRIAL_SESSION_LIMIT - plan.sessionsThisMonth);
   return (
@@ -143,7 +162,7 @@ export default function Dashboard() {
       <Header />
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_72%_12%,#233853_0%,transparent_52%),radial-gradient(ellipse_at_18%_52%,#171930_0%,transparent_50%)]" />
       <div className="relative mx-auto max-w-5xl">
-        {user && <Upcoming key={user.id} owner={user.id} />}
+        {user && <Upcoming key={user.id + role} owner={user.id} role={role} onTry={tryTopic} />}
         <div className="grid items-center gap-8 py-7 sm:py-12 md:grid-cols-[1.18fr_1fr] md:gap-14">
           <div>
             <h1 className="text-[2.55rem] font-semibold leading-[1.05] tracking-[-0.05em] sm:text-6xl">Practice one answer.<br /><span className="text-sky-200">Make it clearer.</span></h1>
@@ -160,7 +179,7 @@ export default function Dashboard() {
             <p className="mt-3 text-sm text-white/65">{!user ? '3 free sessions in total · No card required' : plan.isPremium ? 'Pro · Unlimited sessions' :
               plan.isTrialing ? 'Trial active' : remaining + (remaining === 1 ? ' free session left' : ' free sessions left')}</p>
           </div>
-          <PracticeCard key={user?.id ?? 'guest'} owner={user?.id} />
+          <PracticeCard key={user?.id ?? 'guest'} owner={user?.id} role={role} onTry={tryTopic} />
         </div>
         <section className="border-t border-white/15 pt-7">
           <h2 className="text-xl font-semibold tracking-tight">Full practice sessions</h2>

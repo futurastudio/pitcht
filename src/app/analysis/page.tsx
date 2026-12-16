@@ -1,5 +1,8 @@
 'use client';
 
+import { isAudioPath } from '@/utils/recording';
+import TakeChanges from '@/components/TakeChanges';
+
 import { extractSpeech } from '@/utils/retryAudio';
 import type { Question } from '@/types/interview';
 import { apiFetch } from '@/utils/api';
@@ -463,9 +466,10 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
             const videoBlob = await videoResponse.blob();
 
             // Keep video out of the transcription request even on retry.
-            const audio = await extractSpeech(videoBlob);
+            const voice = isAudioPath(recording.videoUrl);
+            const audio = voice ? videoBlob : await extractSpeech(videoBlob);
             const formData = new FormData();
-            formData.append('audio', audio, 'recording.wav');
+            formData.append('audio', audio, voice ? (recording.videoUrl.endsWith('.m4a') ? 'speech.m4a' : 'speech.webm') : 'recording.wav');
             if (recording.questionText) {
                 formData.append('prompt', recording.questionText);
             }
@@ -945,10 +949,10 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                                                     ) : (
                                                         <div className="bg-white/5 rounded-xl px-1 py-3 sm:px-3 text-center">
                                                             <p className="text-white/40 text-xs">
-                                                                Video metrics not available
+                                                                {isAudioPath(selectedRecording.videoUrl) ? 'Microphone only' : 'Video metrics unavailable'}
                                                             </p>
                                                             <p className="text-white/30 text-[10px] mt-1">
-                                                                Camera tracking was not active during this recording
+                                                                {isAudioPath(selectedRecording.videoUrl) ? 'Your camera stayed off for this take.' : 'Camera tracking was inactive for this take.'}
                                                             </p>
                                                         </div>
                                                     )}
@@ -1133,6 +1137,9 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                         )}
 
                         {/* Collapsible Video Player */}
+                        {selectedRecording?.questionId && <TakeChanges transcripts={recordings
+                            .slice(0, recordings.indexOf(selectedRecording) + 1)
+                            .filter(row => row.questionId === selectedRecording.questionId).map(row => row.transcript)} />}
                         {selectedRecording && videoSrc && (
                             <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
                                 <button
@@ -1158,11 +1165,11 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
 
                                 {isVideoExpanded && (
                                     <div className="mt-2 rounded-2xl overflow-hidden border border-white/10 animate-in fade-in slide-in-from-top-2 duration-200">
-                                        <video
+                                        {isAudioPath(selectedRecording.videoUrl) ? <audio controls src={videoSrc} className="w-full" /> : <video
                                             src={videoSrc}
                                             controls
                                             className="w-full max-h-[360px] bg-black"
-                                        />
+                                        />}
                                     </div>
                                 )}
                             </div>

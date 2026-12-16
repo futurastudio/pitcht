@@ -1,5 +1,5 @@
 // Against a local production build compiled with NEXT_PUBLIC_SUPABASE_URL=https://fixture.supabase.co
-// and dummy keys only. Run node tests/browser/practice.mjs 3284 [--full].
+// and dummy keys only. Run node tests/browser/practice.mjs 3284 [--full | --audio] [--metrics].
 // The test blocks off-device requests and supplies its own canvas and tone.
 import { gunzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
@@ -10,6 +10,8 @@ const origin = 'http://127.0.0.1:' + port;
 const id = () => crypto.randomUUID();
 const owner = id(),
   sessionId = id();
+const voice = process.argv.includes('--audio');
+const captures = [];
 const question = {
   id: id(),
   text: 'Tell me about a team project.',
@@ -217,9 +219,22 @@ async function mock(route) {
           () => document.documentElement.scrollWidth <= window.innerWidth,
         ),
       );
+    await page.exposeFunction('captureIntent', (audio, video) => captures.push({audio, video}));
     await page.goto(origin);
     await page.waitForTimeout(600);
     await checkWidth();
+    for (const [role, topic] of [['Job','analyst'], ['Talk','presentation'], ['Internship','Marketing']]) {
+      await click(new RegExp('^'+role+'$'));
+      await click(/^Show coaching tip/);
+      await click(/^See the second take/);
+      await expect(/^What changed/);
+      await checkWidth();
+      await click(/^Try this topic/);
+      assert.ok((await page.locator('#posting').inputValue()).includes(topic));
+      await click(/^Cancel$/);
+    }
+    assert.equal(observed.length + captures.length + db.sessions.length,0);
+    console.log('Three guest examples passed without device access or account usage');
     await click(/^Practice one question/);
     await click(/^Use a sample/);
     await checkWidth();
@@ -229,7 +244,14 @@ async function mock(route) {
     await page.addInitScript((auth) => {
       localStorage.setItem('sb-fixture-auth-token', JSON.stringify(auth));
       Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-        value: async () => {
+        value: async constraints => {
+          await window.captureIntent(Boolean(constraints.audio),Boolean(constraints.video));
+          const sound = new AudioContext(),
+            node = sound.createMediaStreamDestination(),
+            wave = sound.createOscillator();
+          wave.connect(node);
+          wave.start();
+          if (constraints.video === false) return node.stream;
           const canvas = document.createElement('canvas');
           canvas.width = 640;
           canvas.height = 360;
@@ -247,11 +269,6 @@ async function mock(route) {
             }
             draw.putImageData(data, 0, 0);
           }, 40);
-          const sound = new AudioContext(),
-            node = sound.createMediaStreamDestination(),
-            wave = sound.createOscillator();
-          wave.connect(node);
-          wave.start();
           stream.addTrack(node.stream.getAudioTracks()[0]);
           return stream;
         },
@@ -266,6 +283,13 @@ async function mock(route) {
     await page.waitForTimeout(350);
     await page.reload();
     await expect(/days until your interview/);
+    await expect(/Sharpen one example/);
+    await page.locator('#plan-topic').fill('Analyst internship');
+    await click(/^Review today/);
+    assert.equal(await page.locator('#posting').inputValue(),'Analyst internship');
+    assert.match(await page.locator('#experience').inputValue(),/class or club/);
+    await click(/^Cancel$/);
+    assert.equal(captures.length, 0);
 
     const record = async () => {
       await click(/^Start recording$/);
@@ -323,7 +347,11 @@ async function mock(route) {
       await expect(/Preview camera and mic/);
       assert.equal(await page.locator('video').count(), 0);
 
-      await click(/Preview camera and mic/);
+      await click(voice ? /Use microphone only/ : /Preview camera and mic/);
+      if (voice) {
+        await expect(/Microphone only · Camera off/);
+        assert.equal(await page.locator('video').count(), 0);
+      }
       await record();
       await expect(/Name your personal contribution/);
       if (process.argv.includes('--metrics')) {
@@ -357,6 +385,8 @@ async function mock(route) {
       await click(/Retry same question/);
       await record();
       await expect(/Compare first/);
+      await expect(/^What changed/);
+      await expect(/^Added$/);
       await click(/Compare first/);
       await expect(/filled every spot/);
       await expect(/Name your personal contribution/);
@@ -380,6 +410,13 @@ async function mock(route) {
       assert.equal(db.sessions.length, 1);
       assert.equal(completions, 1);
       assert.equal(db.analyses.length, 3);
+      assert.equal(captures.length, 3);
+      assert.ok(captures.every(c=>c.audio && c.video === !voice));
+      for (const row of db.recordings) {
+        assert.equal(/\.(audio\.webm|m4a)$/.test(row.video_url), voice);
+        if (voice) assert.equal(row.eye_contact_percentage ?? null, null);
+      }
+      console.log(voice ? 'PASS three microphone-only recordings without a camera request' : 'PASS camera and microphone selected explicitly');
       assert.equal(errors.length, 0);
       console.log(
         'PASS synthetic single, resume, retry, compare, adaptive follow-up, finish and review',

@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { captureIssue, MAX_VIDEO_BYTES, recordingDurationLabel } from '../src/utils/recording';
+import { recorderType, recordingFormat, isAudioPath, captureIssue, MAX_VIDEO_BYTES, recordingDurationLabel } from '../src/utils/recording';
 import { MAX_AUDIO_BYTES } from '../src/utils/practiceLimits';
 import { speechWav } from '../src/utils/retryAudio';
 
@@ -43,4 +43,20 @@ test('long audio is downsampled once or rejected without truncation', async () =
   assert.equal(bytes.getUint32(40, true), 210 * 8_000 * 2);
   assert.throws(() => speechWav([new Float32Array(270 * 16_000)]), /4 MB/);
   assert.throws(() => speechWav([]), /no usable audio/);
+});
+
+test('voice mode preserves its storage type, replay and separate size limits', () => {
+  assert.equal(captureIssue(16000, true), null);
+  assert.match(captureIssue(100, true)!, /short/);
+  assert.match(captureIssue(MAX_AUDIO_BYTES+1, true)!, /4 MB/);
+  for (const mime of ['audio/webm;codecs=opus','audio/mp4','video/webm','video/mp4']) {
+    const media = recordingFormat(mime);
+    assert.equal(media.type,mime.split(';')[0]);
+    assert.equal(isAudioPath('user/session/123.' + media.extension),mime.startsWith('audio'));
+  }
+  assert.equal(recorderType(true, t=>t.endsWith('mp4')), 'audio/mp4');
+  assert.equal(recorderType(false, t=>t.endsWith('mp4')), 'video/mp4');
+  assert.throws(()=>recorderType(true, ()=>false));
+  assert.throws(()=>recordingFormat('text/plain'));
+  assert.equal(isAudioPath(null),false);
 });

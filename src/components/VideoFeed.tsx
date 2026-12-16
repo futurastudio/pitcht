@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { FaceTracker } from '@/services/faceTracker';
 import type { EyeTrackingMetrics } from '@/services/faceTracker';
 import { useCameraStatus } from '@/context/CameraContext';
+import { recorderType } from '@/utils/recording';
 import { trackEvent, AnalyticsEvents } from '@/utils/analytics';
 
 type Browser = 'chrome' | 'safari' | 'firefox' | 'other';
@@ -47,13 +48,15 @@ async function getMediaPermissionStates() {
 // ─── Permission Recovery Card ────────────────────────────────────────────────
 
 interface PermissionCardProps {
+    audioOnly: boolean;
+    onChangeMode: () => void;
     browser: Browser;
     onRetry: () => void;
     onSkip: () => void;
     isRetrying: boolean;
 }
 
-function PermissionCard({ browser, onRetry, onSkip, isRetrying }: PermissionCardProps) {
+function PermissionCard({ audioOnly, onChangeMode, browser, onRetry, onSkip, isRetrying }: PermissionCardProps) {
     const instructions: Record<Browser, { steps: string[] }> = {
         chrome: {
             steps: [
@@ -86,7 +89,11 @@ function PermissionCard({ browser, onRetry, onSkip, isRetrying }: PermissionCard
         },
     };
 
-    const { steps } = instructions[browser];
+    const steps = audioOnly ? [
+        'Open the site permissions in your browser.',
+        'Allow microphone access. The camera can stay off.',
+        'Return here and choose Try Again.',
+    ] : instructions[browser].steps;
 
     return (
         // Full-screen overlay — z-50 at root so it sits above the interview page UI
@@ -106,10 +113,11 @@ function PermissionCard({ browser, onRetry, onSkip, isRetrying }: PermissionCard
 
                 {/* Heading */}
                 <h2 className="text-xl font-bold text-white text-center mb-2">
-                    Camera access required
+                    {audioOnly ? 'Microphone access' : 'Camera and microphone access'}
                 </h2>
                 <p className="text-white/60 text-sm text-center mb-6 leading-relaxed">
-                    Pitcht needs your camera and microphone to record your answers and generate AI feedback. If access is blocked, update your browser permission first, then retry.
+                    {audioOnly ? 'Your camera stays off. Allow your microphone to record an answer.' :
+                        'Allow both devices to record video, or choose microphone only.'} If recording remains unavailable, try an updated browser.
                 </p>
 
                 {/* Try Again */}
@@ -156,6 +164,7 @@ function PermissionCard({ browser, onRetry, onSkip, isRetrying }: PermissionCard
                     </ol>
                 </div>
 
+                <button onClick={onChangeMode} className="w-full py-3 text-sm text-sky-200 underline">Choose another recording option</button>
                 {/* Skip link */}
                 <button
                     onClick={onSkip}
@@ -170,7 +179,7 @@ function PermissionCard({ browser, onRetry, onSkip, isRetrying }: PermissionCard
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-export default function VideoFeed() {
+export default function VideoFeed({ audioOnly, onChangeMode }: { audioOnly: boolean; onChangeMode: () => void }) {
     const videoRef = useRef<HTMLVideoElement>(null);
     const mediaRecorderRef = useRef<MediaRecorder | null>(null);
     const audioRecorderRef = useRef<MediaRecorder | null>(null);
@@ -196,12 +205,9 @@ export default function VideoFeed() {
 
     const getAnalyticsBaseProps = useCallback(async () => ({
         browser: browser,
-        pathname: pathname,
-        path: pathname,
-        current_url: typeof window !== 'undefined' ? window.location.href : undefined,
-        user_agent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
+        media: audioOnly ? 'audio' : 'video',
         ...(await getMediaPermissionStates()),
-    }), [browser, pathname]);
+    }), [browser, audioOnly]);
 
     // ── Face tracker setup ──────────────────────────────────────────────────
     useEffect(() => {
@@ -252,7 +258,7 @@ export default function VideoFeed() {
 
         try {
             const stream = await navigator.mediaDevices.getUserMedia({
-                video: {
+                video: audioOnly ? false : {
                     width: { ideal: 1280 },
                     height: { ideal: 720 },
                     facingMode: 'user',
@@ -268,26 +274,21 @@ export default function VideoFeed() {
             streamRef.current = stream;
             if (videoRef.current) videoRef.current.srcObject = stream;
 
-            // Video recorder (video + audio for storage/playback)
-            const videoOptions: MediaRecorderOptions = {
-                mimeType: 'video/webm;codecs=vp8,opus',
-                videoBitsPerSecond: 1200000, // 1.2 Mbps
-                audioBitsPerSecond: 128000,
-            };
-            let finalOptions = videoOptions;
-            if (!MediaRecorder.isTypeSupported(videoOptions.mimeType!)) {
-                console.warn('VP8/Opus not supported, using default codec');
-                finalOptions = { videoBitsPerSecond: 1200000, audioBitsPerSecond: 128000 };
+            mediaRecorderRef.current = null;
+            if (!audioOnly) {
+                const video = new MediaRecorder(stream, {
+                    mimeType: recorderType(false, type => MediaRecorder.isTypeSupported(type)),
+                    videoBitsPerSecond: 1200000,
+                    audioBitsPerSecond: 128000,
+                });
+                video.ondataavailable = e => { if (e.data.size) chunksRef.current.push(e.data); };
+                mediaRecorderRef.current = video;
             }
-            const mediaRecorder = new MediaRecorder(stream, finalOptions);
-            mediaRecorder.ondataavailable = (e) => {
-                if (e.data.size > 0) chunksRef.current.push(e.data);
-            };
-            mediaRecorderRef.current = mediaRecorder;
-
-            // Audio-only recorder (smaller files for Whisper transcription)
             const audioStream = new MediaStream(stream.getAudioTracks());
-            const audioRecorder = new MediaRecorder(audioStream, { mimeType: 'audio/webm', audioBitsPerSecond: 96000 });
+            const audioRecorder = new MediaRecorder(audioStream, {
+                mimeType: recorderType(true, type => MediaRecorder.isTypeSupported(type)),
+                audioBitsPerSecond: 96000,
+            });
             audioRecorder.ondataavailable = (e) => {
                 if (e.data.size > 0) audioChunksRef.current.push(e.data);
             };
@@ -308,13 +309,12 @@ export default function VideoFeed() {
                 ...(await getAnalyticsBaseProps()),
                 permission_prompt_trigger: trigger,
                 permission_error_name: permissionError?.name ?? 'UnknownError',
-                permission_error_message: permissionError?.message ?? String(err),
             });
             if (request === cameraRequest.current) setCameraStatus('denied');
         } finally {
             if (request === cameraRequest.current) setIsRetrying(false);
         }
-    }, [getAnalyticsBaseProps, setCameraStatus]);
+    }, [audioOnly, getAnalyticsBaseProps, setCameraStatus]);
 
     const handlePermissionRetry = useCallback(async () => {
         trackEvent(AnalyticsEvents.RECORDING_PERMISSION_RETRY_CLICKED, await getAnalyticsBaseProps());
@@ -332,16 +332,16 @@ export default function VideoFeed() {
         window.startRecording = () => {
             const video = mediaRecorderRef.current;
             const audio = audioRecorderRef.current;
-            if (!video || !audio || video.state !== 'inactive' || audio.state !== 'inactive') {
+            if ((!audioOnly && video?.state !== 'inactive') || !audio || audio.state !== 'inactive') {
                 throw new Error('Recorder is unavailable');
             }
             chunksRef.current = [];
             audioChunksRef.current = [];
-            video.start();
+            video?.start();
             try {
                 audio.start();
             } catch (error) {
-                video.stop();
+                video?.stop();
                 throw error;
             }
             setIsCurrentlyRecording(true);
@@ -349,54 +349,33 @@ export default function VideoFeed() {
 
         // @ts-expect-error -- window injection (MVP pattern)
         window.stopRecording = async () => {
-            return new Promise<{ blob: Blob; audioBlob: Blob; eyeTracking: EyeTrackingMetrics | null }>((resolve) => {
-                if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-                    let videoBlob: Blob | null = null;
-                    let audioBlob: Blob | null = null;
-                    let eyeTracking: EyeTrackingMetrics | null = null;
-
-                    const checkBothStopped = () => {
-                        if (videoBlob !== null && audioBlob !== null) {
-                            setTimeout(() => setIsCurrentlyRecording(false), 0);
-                            resolve({ blob: videoBlob, audioBlob, eyeTracking });
-                        }
-                    };
-
-                    mediaRecorderRef.current.onstop = () => {
-                        videoBlob = new Blob(chunksRef.current, { type: 'video/webm' });
-                        try {
-                            const metrics = tracker.getMetrics();
-                            if (metrics && metrics.totalFrames > 0) eyeTracking = metrics;
-                            tracker.stopTracking();
-                        } catch (err) {
-                            console.warn('Failed to get eye tracking metrics:', err);
-                        }
-                        checkBothStopped();
-                    };
-
-                    if (audioRecorderRef.current && audioRecorderRef.current.state === 'recording') {
-                        audioRecorderRef.current.onstop = () => {
-                            audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-                            checkBothStopped();
-                        };
-                    } else {
-                        console.warn('⚠️ Audio recorder not available — using empty audio blob');
-                        audioBlob = new Blob([], { type: 'audio/webm' });
-                    }
-
-                    if (audioRecorderRef.current && audioRecorderRef.current.state === 'recording') {
-                        audioRecorderRef.current.stop();
-                    }
-                    mediaRecorderRef.current.stop();
-                } else {
-                    setIsCurrentlyRecording(false);
-                    resolve({
-                        blob: new Blob([], { type: 'video/webm' }),
-                        audioBlob: new Blob([], { type: 'audio/webm' }),
-                        eyeTracking: null,
-                    });
-                }
-            });
+            // Read the browser's actual container. Microphone mode saves and
+            // transcribes the same blob without constructing a video recorder.
+            const finish = (recorder: MediaRecorder | null, chunks: Blob[]) =>
+                new Promise<Blob>((resolve) => {
+                    if (!recorder) return resolve(new Blob());
+                    const mime = recorder.mimeType;
+                    const finalize = () => resolve(new Blob(chunks, {
+                        type: (chunks[0]?.type || mime).split(';')[0],
+                    }));
+                    if (recorder.state === 'inactive') return finalize();
+                    recorder.onstop = finalize;
+                    recorder.stop();
+                });
+            const [audioBlob, videoBlob] = await Promise.all([
+                finish(audioRecorderRef.current, audioChunksRef.current),
+                audioOnly ? null : finish(mediaRecorderRef.current, chunksRef.current),
+            ]);
+            setIsCurrentlyRecording(false);
+            let eyeTracking: EyeTrackingMetrics | null = null;
+            if (!audioOnly) {
+                try {
+                    const metrics = tracker.getMetrics();
+                    if (metrics && metrics.totalFrames > 0) eyeTracking = metrics;
+                } catch { /* Missing visual metrics must never prevent saving the recording. */ }
+                try { tracker.stopTracking(); } catch { /* Tracking is optional. */ }
+            }
+            return { blob: videoBlob ?? audioBlob, audioBlob, eyeTracking };
         };
 
         const requestRef = cameraRequest;
@@ -408,33 +387,35 @@ export default function VideoFeed() {
             requestRef.current++;
             Reflect.deleteProperty(window, 'startRecording');
             Reflect.deleteProperty(window, 'stopRecording');
-            tracker.stopTracking();
+            if (!audioOnly) {
+                try { tracker.stopTracking(); } catch { /* Always release live tracks below. */ }
+            }
             if (streamRef.current) {
                 streamRef.current.getTracks().forEach(t => t.stop());
             }
         };
-    }, [setupCamera, tracker]);
+    }, [audioOnly, setupCamera, tracker]);
 
     // ── Render ──────────────────────────────────────────────────────────────
 
     return (
         <>
-            {/*
-             * The video element is always in the DOM so videoRef.current is always
-             * valid — setupCamera() can assign srcObject even while the feed is
-             * hidden (e.g. before permissions are granted or after retry).
-             */}
+            {/* Never mount a camera preview in microphone-only mode. */}
             <div
                 className="fixed inset-0 z-0 w-full h-full bg-black"
                 style={{ visibility: cameraStatus === 'ready' ? 'visible' : 'hidden' }}
             >
-                <video
+                {audioOnly ? <div className="absolute inset-0 bg-gradient-to-b from-slate-900 via-[#11233b] to-zinc-950">
+                    <p role="status" className="mx-auto mt-24 w-fit rounded-full border border-sky-200/25 bg-sky-200/10 px-4 py-2 text-sm text-sky-100">
+                        Microphone only · Camera off
+                    </p>
+                </div> : <video
                     ref={videoRef}
                     autoPlay
                     playsInline
                     muted
                     className="w-full h-full object-cover transform scale-x-[-1]"
-                />
+                />}
                 <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-transparent to-black/30 pointer-events-none" />
                 {faceTrackingFailed && (
                     <div className="absolute top-20 left-1/2 -translate-x-1/2 z-20 w-11/12 sm:w-auto flex items-center gap-2 bg-yellow-500/20 border border-yellow-500/40 backdrop-blur-md px-4 py-2 rounded-full pointer-events-none">
@@ -464,6 +445,8 @@ export default function VideoFeed() {
              */}
             {(cameraStatus === 'denied' || isRetrying) && pathname === '/interview' && (
                 <PermissionCard
+                    audioOnly={audioOnly}
+                    onChangeMode={onChangeMode}
                     browser={browser}
                     onRetry={handlePermissionRetry}
                     onSkip={handlePermissionSkip}
