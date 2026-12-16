@@ -35,6 +35,8 @@ const auth = {
   expires_at: Math.floor(Date.now() / 1000) + 3600,
 };
 const events = [];
+const uploads = new Map();
+let playback = 'missing', signingRequests = 0;
 const db = { sessions: [], questions: [], recordings: [], analyses: [] };
 let count = 0,
   completions = 0,
@@ -77,12 +79,37 @@ async function mock(route) {
   if (url.origin === origin && !p.startsWith('/api/')) return route.continue();
   if (url.origin !== origin && url.hostname !== 'fixture.supabase.co')
     return route.abort();
-  if (p.includes('/storage/'))
-    return json(
-      p.includes('/sign/')
-        ? { signedURL: '/object/sign/recordings/fixture' }
-        : { Key: 'fixture' },
-    );
+  if (p.includes('/storage/')) {
+    if (m === 'POST' && p.includes('/sign/')) {
+      signingRequests++;
+      if (playback === 'missing') return json({ message: 'Unavailable', error: 'Object not found' }, 400);
+      const name = p.split('/recordings/')[1];
+      assert.ok(uploads.has(name));
+      return json({ signedURL: '/object/sign/recordings/' + name + '?attempt=' + signingRequests });
+    }
+    if (m === 'GET' && p.includes('/sign/')) {
+      if (playback === 'expired') return json({}, 403);
+      const file = uploads.get(p.split('/recordings/')[1]);
+      const headers = { 'accept-ranges': 'bytes', 'access-control-allow-origin': '*' };
+      const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers().range ?? '');
+      if (range) {
+        const size = file.bytes.length, start = Number(range[1]);
+        const end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+        if (start > end) return route.fulfill({ status: 416, headers: { 'content-range': 'bytes */' + size } });
+        headers['content-range'] = 'bytes ' + start + '-' + end + '/' + size;
+        return route.fulfill({ status: 206, headers, body: file.bytes.subarray(start, end + 1), contentType: file.type });
+      }
+      return route.fulfill({ headers, body: file.bytes, contentType: file.type });
+    }
+    if (m === 'POST') {
+      const data = await new Response(req.postDataBuffer(), {
+        headers: { 'content-type': req.headers()['content-type'] },
+      }).formData();
+      const file = data.get('');
+      uploads.set(p.split('/recordings/')[1], { bytes: Buffer.from(await file.arrayBuffer()), type: file.type });
+    }
+    return json({ Key: 'fixture' });
+  }
   if (p.includes('/auth/')) return json(user);
   if (p.startsWith('/api/')) {
     if (p.endsWith('generate-questions')) {
@@ -422,10 +449,47 @@ async function mock(route) {
         'PASS synthetic single, resume, retry, compare, adaptive follow-up, finish and review',
       );
     }
+    // The review and saved session must keep coaching available even when the
+    // file is gone. A retry fetches fresh media without consuming a session.
+    assert.equal(signingRequests, 0);
+    for (const history of [false, true]) {
+      if (history) await page.goto(origin + '/session/' + sessionId);
+      await expect(/Your example was specific/);
+      const before = signingRequests;
+      playback = 'missing';
+      await click(/^Review Recording$/);
+      await expect(/You can still read the transcript below/);
+      await expect(/Your example was specific/);
+      await checkWidth();
+      playback = 'expired';
+      await click(/^Retry playback$/);
+      await expect(/We couldn’t load this recording/);
+      assert.equal(signingRequests, before + 2);
+      playback = 'available';
+      await click(/^Retry playback$/);
+      const player = page.locator(voice ? 'audio[controls]' : 'video[controls]');
+      await player.waitFor();
+      await player.scrollIntoViewIfNeeded();
+      await player.evaluate(el => { el.muted = true; void el.play().catch(() => {}); });
+      await page.waitForFunction(() => document.querySelector('[aria-label="Recorded answer"]')?.currentTime > 0.15);
+      assert.equal(signingRequests, before + 3);
+      if (history) {
+        await page.getByRole('button', { name: /Q1 · Take 1/ }).first().click();
+        await page.getByRole('button', { name: voice ? /Q1 · Take 2/ : /Q2 · Take 1/ }).first().click();
+        await btn(/^Review Recording$/).waitFor();
+      } else {
+        await click(/^Hide Recording$/);
+      }
+      assert.equal(await player.count(), 0);
+    }
+    assert.equal(errors.length, 0);
+    assert.equal(completions, 1);
+    console.log('PASS missing and expired media, successful retry and player cleanup on both review pages');
   } catch (e) {
     console.log(e.message.slice(0, 550));
     process.exitCode = 1;
   } finally {
+    await page?.context().close();
     await browser.close();
   }
 })();

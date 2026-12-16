@@ -14,6 +14,11 @@ export function isAudioPath(path?: string | null) {
   return /\.(audio\.webm|m4a)$/i.test(path ?? '');
 }
 
+export function isAccountRecording(userId?: string, path?: string | null): path is string {
+  if (!userId || !path?.startsWith(userId + '/')) return false;
+  return path.split('/').every(part => part && part !== '.' && part !== '..' && !/[\\%?#]/.test(part));
+}
+
 export function recorderType(audio: boolean, supported: (type: string) => boolean) {
   const formats = audio ? ['audio/webm', 'audio/mp4'] : ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
   const match = formats.find(type => supported(type));
