@@ -65,13 +65,15 @@ export const authReturn = new Promise<{ intent: 'google' | 'recovery'; owner: st
 export async function uploadVideo(
   userId: string,
   sessionId: string,
-  videoBlob: Blob
+  videoBlob: Blob,
+  recordingId: string,
+  retry: boolean
 ): Promise<string> {
   const format = recordingFormat(videoBlob.type);
   const issue = captureIssue(videoBlob.size, format.audioOnly);
   if (issue) throw new Error(issue);
   const fileSizeMB = (videoBlob.size / (1024 * 1024)).toFixed(2);
-  const fileName = [userId, sessionId, Date.now() + '.' + format.extension].join('/');
+  const fileName = [userId, sessionId, recordingId + '.' + format.extension].join('/');
 
   const { data, error } = await supabase.storage
     .from('recordings')
@@ -81,7 +83,10 @@ export async function uploadVideo(
     });
 
   if (error) {
-    console.error('Video upload error:', error);
+    // The previous upload may have committed even if its response was lost.
+    // Never overwrite it. The database must also verify its exact path and size.
+    if (retry && ('statusCode' in error && String(error.statusCode) === '409' ||
+      'error' in error && error.error === 'Duplicate' || /already exists/i.test(error.message))) return fileName;
 
     // Provide helpful error messages
     if (error.message.includes('exceeded the maximum allowed size')) {
@@ -91,6 +96,7 @@ export async function uploadVideo(
     throw new Error(`Failed to upload recording: ${error.message}`);
   }
 
+  if (data.path !== fileName) throw new Error('Unexpected recording location.');
   return data.path;
 }
 

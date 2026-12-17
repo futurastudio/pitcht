@@ -13,6 +13,7 @@ import Prompter from '@/components/Prompter';
 import Controls from '@/components/Controls';
 import ContextModal from '@/components/ContextModal';
 import VideoFeed from '@/components/VideoFeed';
+import type { EyeTrackingMetrics } from '@/services/faceTracker';
 import { useInterview } from '@/context/InterviewContext';
 import { useAuth } from '@/context/AuthContext';
 import { useCameraStatus } from '@/context/CameraContext';
@@ -24,9 +25,14 @@ import { trackEvent, AnalyticsEvents } from '@/utils/analytics';
 import { toast } from 'sonner';
 import * as Sentry from '@sentry/nextjs';
 
+type CapturedTake = {
+    blob: Blob; audioBlob: Blob; eyeTracking: EyeTrackingMetrics | null;
+    interrupted: boolean; timestamp: number;
+};
+
 export default function InterviewPage() {
     const router = useRouter();
-    const { addRecording, updateRecording, setQuestions, sessionType, sessionContext, questions, sessionId, recordings, restoring, sessionFailed } = useInterview();
+    const { addRecording, updateRecording, setQuestions, sessionType, sessionContext, questions, sessionId, recordings, restoring, sessionFailed, retrySession } = useInterview();
     const { user, loading: authLoading } = useAuth();
     const { cameraStatus, setCameraStatus } = useCameraStatus();
     const [audioOnly, setAudioOnly] = useState(false);
@@ -47,7 +53,7 @@ export default function InterviewPage() {
     const [pendingExitPath, setPendingExitPath] = useState<string | null>(null);
 
     const [saving, setSaving] = useState(false);
-    const [recovery, setRecovery] = useState<{ url: string; reason: string; extension: string } | null>(null);
+    const [recovery, setRecovery] = useState<{ url: string; reason: string; extension: string; retry?: CapturedTake } | null>(null);
     const busy = isRecording || countdown !== null || saving || Boolean(recovery);
     const addingFollowUp = useRef(false);
     const addFollowUp = async (text: string) => {
@@ -433,7 +439,7 @@ export default function InterviewPage() {
         }
     };
 
-    const stopAndSave = async (interrupted = false) => {
+    const stopAndSave = async (interrupted = false, previous?: CapturedTake) => {
         if (savingRef.current || finishingRef.current) return;
         savingRef.current = true;
         setSaving(true);
@@ -441,7 +447,8 @@ export default function InterviewPage() {
         let captured: Blob | undefined;
         try {
             // @ts-expect-error -- window.stopRecording injected by VideoFeed component
-            const { blob, audioBlob, eyeTracking } = await window.stopRecording();
+            const capture: CapturedTake = previous ?? { ...await window.stopRecording(), interrupted, timestamp: Date.now() };
+            const { blob, audioBlob, eyeTracking } = capture;
             captured = blob;
 
             const issue = captureIssue(blob.size, audioOnly);
@@ -480,7 +487,7 @@ export default function InterviewPage() {
                 const recording = await addRecording({
                     questionId: currentQuestion.id,
                     questionText: currentQuestion.text,
-                    timestamp: Date.now(),
+                    timestamp: capture.timestamp,
                     transcript: undefined,
                     duration: recordingDuration,
                     videoBlob: blob,
@@ -592,7 +599,11 @@ export default function InterviewPage() {
             }
 
             if (!savedRecordingId) {
-                setRecovery({ extension: recordingFormat(blob.type).extension, url: URL.createObjectURL(blob), reason: 'Pitcht could not confirm that this answer was saved. Check your connection before recording again.' });
+                setRecovery({
+                    extension: recordingFormat(blob.type).extension, url: URL.createObjectURL(blob),
+                    reason: 'We couldn’t confirm the save. Check your connection and try again with this same take.',
+                    retry: capture,
+                });
                 return;
             }
             captured = undefined;
@@ -723,7 +734,8 @@ export default function InterviewPage() {
                 <div role="alert" className="max-w-sm rounded-2xl border border-white/20 bg-white/10 p-6">
                     <h1 className="text-xl font-semibold">Couldn&apos;t start your session</h1>
                     <p className="my-4 text-white/80">Your free session count is unchanged. Check your connection and try again.</p>
-                    <button onClick={() => router.push('/')} className="bg-white text-black px-4 py-2 rounded-full">Back to setup</button>
+                    <button onClick={retrySession} className="bg-white text-black px-4 py-2 rounded-full">Try again</button>
+                    <button onClick={() => router.push('/')} className="px-4 py-2 rounded-full">Back to setup</button>
                 </div>
             </main>
         );
@@ -779,6 +791,12 @@ export default function InterviewPage() {
                         <h2 id="unsaved-answer" className="text-xl font-semibold">Keep a copy of your answer</h2>
                         <p className="my-3 text-sm text-white/85">{recovery.reason}</p>
                         <p className="mb-5 text-sm text-white/80">Download this recording before closing the tab or discarding the local copy.</p>
+                        {recovery.retry && <button onClick={() => {
+                            const take = recovery.retry;
+                            if (!take || savingRef.current) return;
+                            setRecovery(null);
+                            void stopAndSave(take.interrupted, take);
+                        }} className="mb-3 w-full rounded-full bg-white py-3 font-semibold text-black">Retry saving this take</button>}
                         <a href={recovery.url} download={`pitcht-answer-${currentQuestionIndex + 1}.${recovery.extension}`} className="block rounded-full bg-white py-3 text-center font-semibold text-black">Download recording</a>
                         <button onClick={() => setRecovery(null)} className="mt-3 w-full rounded-full bg-white/10 py-3 text-sm font-medium">Discard local copy and go back</button>
                     </section>

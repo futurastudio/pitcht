@@ -8,8 +8,12 @@ const port = Number(process.argv[2] || 3284);
 assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
 const origin = 'http://127.0.0.1:' + port;
 const id = () => crypto.randomUUID();
-const owner = id(),
-  sessionId = id();
+const owner = id();
+let sessionId;
+const lostResponse = process.argv.includes('--lost-response');
+const lostUpload = process.argv.includes('--lost-upload');
+const reloadPending = process.argv.includes('--reload-pending');
+let setupCalls = 0, commitCalls = 0, duplicateUploads = 0;
 const voice = process.argv.includes('--audio');
 const captures = [];
 const question = {
@@ -106,7 +110,13 @@ async function mock(route) {
         headers: { 'content-type': req.headers()['content-type'] },
       }).formData();
       const file = data.get('');
-      uploads.set(p.split('/recordings/')[1], { bytes: Buffer.from(await file.arrayBuffer()), type: file.type });
+      const name = p.split('/recordings/')[1];
+      if (uploads.has(name)) {
+        duplicateUploads++;
+        return json({ statusCode: '409', error: 'Duplicate', message: 'The resource already exists' }, 400);
+      }
+      uploads.set(name, { bytes: Buffer.from(await file.arrayBuffer()), type: file.type });
+      if (lostUpload && uploads.size === 1) return json({message:'Upload response lost'}, 503);
     }
     return json({ Key: 'fixture' });
   }
@@ -193,6 +203,32 @@ async function mock(route) {
       return one(db[table] || []);
     }
     const body = req.postDataJSON();
+    if (m === 'POST' && table === 'start_pitcht_session') {
+      setupCalls++;
+      if (!sessionId) {
+        sessionId = body.p_id;
+        db.sessions.push({ id: sessionId, user_id: body.p_owner, status: 'in_progress',
+          context: body.p_context, session_type: body.p_type, created_at: new Date().toISOString() });
+        db.questions.push(...body.p_questions.map((q, position) => ({ id: q.id, session_id: sessionId,
+          question_text: q.text, question_type: q.type, difficulty: q.difficulty, position })));
+      }
+      assert.equal(body.p_id, sessionId);
+      if (lostResponse && setupCalls === 1) return json({message:'Lost session response'},503);
+      return json(sessionId);
+    }
+    if (m === 'POST' && table === 'save_pitcht_take') {
+      commitCalls++;
+      const name = [owner,sessionId,body.p_id+'.'+body.p_extension].join('/');
+      assert.equal(uploads.get(name)?.bytes.length, body.p_bytes);
+      assert.equal(body.p_session,sessionId);
+      assert.ok(db.questions.some(q=>q.id===body.p_question));
+      if (reloadPending && commitCalls === 1) return json({message:'Unavailable'},503);
+      if (!db.recordings.some(r=>r.id===body.p_id)) db.recordings.push({id:body.p_id,
+        session_id:sessionId,question_id:body.p_question,duration:body.p_duration,video_url:name,
+        ...body.p_metrics,created_at:new Date().toISOString()});
+      if (lostResponse && commitCalls === 1) return json({message:'Lost recording response'},503);
+      return json(body.p_id);
+    }
     if (m === 'POST' && db[table]) {
       const rows = [body]
         .flat()
@@ -371,6 +407,7 @@ async function mock(route) {
       await click(/^Use a sample/);
       await page.locator('#experience').fill('a club project');
       await click(/^Start practice/);
+      if (lostResponse) await click(/^Try again$/);
       await expect(/Preview camera and mic/);
       assert.equal(await page.locator('video').count(), 0);
 
@@ -386,6 +423,33 @@ async function mock(route) {
         assert.equal(await page.locator('video').count(), 0);
       }
       await record();
+      if (reloadPending) {
+        await btn(/^Retry saving this take$/).waitFor();
+        assert.equal(db.recordings.length,0);
+        assert.equal(uploads.size,1);
+        await page.reload();
+        await page.waitForFunction(() => !Object.keys(sessionStorage).some(k => k.startsWith('pitcht_pending_take:')));
+        assert.equal(db.recordings.length,1);
+        assert.equal(uploads.size,1);
+        assert.equal(commitCalls,2);
+        assert.equal(completions,0);
+        assert.equal(count,0);
+        console.log('PASS reload reconciled one uploaded take with no second upload, AI call or completion');
+        return;
+      }
+      if (lostResponse || lostUpload) {
+        await click(/^Retry saving this take$/);
+        await expect(/Name your personal contribution/);
+        assert.equal(uploads.size,1);
+        assert.equal(duplicateUploads,1);
+        assert.equal(setupCalls,lostResponse ? 2 : 1);
+        assert.equal(commitCalls,lostResponse ? 2 : 1);
+        assert.equal(db.recordings.length,1);
+        assert.equal(db.sessions.length,1);
+        assert.equal(observed.length,2);
+        assert.equal(count,1);
+        console.log('PASS lost response, one upload, one recording, single generation and processing');
+      }
       await expect(/Name your personal contribution/);
       if (process.argv.includes('--metrics')) {
         for (let i=0; i<35 && !events.some(e => e.event === 'coaching_viewed'); i++) await page.waitForTimeout(200);
