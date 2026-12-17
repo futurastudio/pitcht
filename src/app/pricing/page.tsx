@@ -120,7 +120,7 @@ export default function PricingPage() {
   };
 
   return (
-    <main className="min-h-screen text-white p-8 pb-24 relative">
+    <main className="min-h-screen text-white p-4 sm:p-8 pb-24 sm:pb-24 relative">
       {/* Background Gradient Overlay */}
       <div className="absolute inset-0 bg-black/80 backdrop-blur-md -z-10" />
 
@@ -130,52 +130,52 @@ export default function PricingPage() {
         {/* Page Header */}
         <div className="text-center mb-12">
           <h1 className="text-5xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-white to-white/60 mb-4">
-            Simple, Transparent Pricing
+            Pitcht pricing
           </h1>
           <p className="text-white/60 text-lg max-w-2xl mx-auto">
-            Try Pitcht free with 3 sessions. No credit card required. Cancel anytime.
+            Start with three free sessions. Choose Pro if you want to keep practicing.
           </p>
         </div>
 
         {/* Pricing Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-5xl mx-auto">
           {/* Free Tier */}
-          <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-3xl p-8 relative">
+          <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-3xl p-4 sm:p-8 relative">
             <div className="text-center mb-6">
               <h3 className="text-2xl font-bold text-white mb-2">Free</h3>
               <div className="text-5xl font-bold text-white mb-4">
-                $0<span className="text-xl text-white/50">/month</span>
+                $0
               </div>
-              <p className="text-white/60 text-sm">Perfect for trying out Pitcht</p>
+              <p className="text-white/60 text-sm">Three completed sessions total per account</p>
             </div>
 
             <div className="space-y-4 mb-8">
               <div className="flex items-start gap-3">
                 <span className="text-green-400 mt-1">✓</span>
                 <div>
-                  <p className="text-white font-medium">3 free sessions</p>
-                  <p className="text-white/50 text-sm">Three sessions total. Retakes within a session are included.</p>
+                  <p className="text-white font-medium">One question or a full mock interview</p>
+                  <p className="text-white/50 text-sm">Retries and follow-ups in the same session are included.</p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
                 <span className="text-green-400 mt-1">✓</span>
                 <div>
                   <p className="text-white font-medium">No credit card required</p>
-                  <p className="text-white/50 text-sm">Sign up and start practicing</p>
+                  <p className="text-white/50 text-sm">You decide whether to upgrade.</p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
                 <span className="text-green-400 mt-1">✓</span>
                 <div>
-                  <p className="text-white font-medium">AI-powered feedback</p>
-                  <p className="text-white/50 text-sm">Speech + video analysis</p>
+                  <p className="text-white font-medium">AI coaching</p>
+                  <p className="text-white/50 text-sm">Use your microphone or turn on video, too.</p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
                 <span className="text-green-400 mt-1">✓</span>
                 <div>
-                  <p className="text-white font-medium">History and progress</p>
-                  <p className="text-white/50 text-sm">Review your saved answers and progress</p>
+                  <p className="text-white font-medium">Saved answers</p>
+                  <p className="text-white/50 text-sm">Replay your answers even after session three.</p>
                 </div>
               </div>
             </div>
@@ -189,7 +189,7 @@ export default function PricingPage() {
               </Link>
             ) : subscriptionStatus.isTrialing ? (
               <div className="w-full bg-white/5 border border-white/10 py-3 rounded-full text-center text-white/50">
-                Current Plan (Trial Active)
+                Current Plan
               </div>
             ) : !subscriptionStatus.isPremium ? (
               <div className="w-full bg-white/5 border border-white/10 py-3 rounded-full text-center text-white/50">
@@ -199,7 +199,7 @@ export default function PricingPage() {
           </div>
 
           {/* Pro — with monthly/annual toggle */}
-          <div className="bg-white/10 backdrop-blur-xl border border-white/20 rounded-3xl p-8 relative shadow-2xl">
+          <div className="bg-white/10 backdrop-blur-xl border border-white/20 rounded-3xl p-4 sm:p-8 relative shadow-2xl">
             <div className="text-center mb-6">
               <h3 className="text-2xl font-bold text-white mb-4">Pro</h3>
 
@@ -233,20 +233,20 @@ export default function PricingPage() {
                 >
                   Annual
                   <span className="bg-emerald-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">
-                    Save $30
+                    Save 17%
                   </span>
                 </button>
               </div>
 
               {/* Price — flips with billing toggle */}
               <div className="text-5xl font-bold text-white mb-1" aria-live="polite">
-                ${billing === 'annual' ? '12.42' : '14.99'}<span className="text-xl text-white/50">/month</span>
+                ${billing === 'annual' ? '149' : '14.99'}<span className="text-xl text-white/50">{billing === 'annual' ? '/year' : '/month'}</span>
               </div>
               {/* Fixed min-height so card doesn't jump on toggle */}
               <p className="text-white/60 text-sm min-h-[20px]">
                 {billing === 'annual'
-                  ? 'Billed annually as $149/year — 2 months free'
-                  : 'Billed monthly. Cancel anytime.'}
+                  ? 'Renews yearly. That’s $30.88 less than 12 monthly payments.'
+                  : 'Renews monthly. Cancel before your next charge.'}
               </p>
             </div>
 
@@ -255,35 +255,35 @@ export default function PricingPage() {
                 <span className="text-green-400 mt-1">✓</span>
                 <div>
                   <p className="text-white font-medium">Unlimited sessions</p>
-                  <p className="text-white/50 text-sm">Practice as much as you need</p>
+                  <p className="text-white/50 text-sm">Start as many new sessions as you like.</p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
                 <span className="text-green-400 mt-1">✓</span>
                 <div>
-                  <p className="text-white font-medium">Full session history</p>
-                  <p className="text-white/50 text-sm">Review all past recordings</p>
+                  <p className="text-white font-medium">Session history</p>
+                  <p className="text-white/50 text-sm">Replay saved answers from past sessions.</p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
                 <span className="text-green-400 mt-1">✓</span>
                 <div>
                   <p className="text-white font-medium">Progress tracking</p>
-                  <p className="text-white/50 text-sm">See improvement trends over time</p>
+                  <p className="text-white/50 text-sm">See how your delivery changes over time.</p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
                 <span className="text-green-400 mt-1">✓</span>
                 <div>
-                  <p className="text-white font-medium">Eye contact & speech metrics</p>
-                  <p className="text-white/50 text-sm">When tracking and transcription are available</p>
+                  <p className="text-white font-medium">Delivery feedback</p>
+                  <p className="text-white/50 text-sm">Speech metrics when available. Eye contact tracking requires video.</p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
                 <span className="text-green-400 mt-1">✓</span>
                 <div>
                   <p className="text-white font-medium">AI coaching on your answers</p>
-                  <p className="text-white/50 text-sm">Tailored to your job description</p>
+                  <p className="text-white/50 text-sm">Practice using a job posting or a sample.</p>
                 </div>
               </div>
             </div>
@@ -317,25 +317,36 @@ export default function PricingPage() {
 
         {/* FAQ / Additional Info */}
         <div className="max-w-3xl mx-auto mt-16 text-center">
-          <h2 className="text-2xl font-bold text-white mb-6">Frequently Asked Questions</h2>
+          <h2 className="text-2xl font-bold text-white mb-6">Questions about plans and billing</h2>
           <div className="space-y-4 text-left">
             <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6">
-              <h3 className="text-white font-semibold mb-2">Can I cancel anytime?</h3>
+              <h3 className="text-white font-semibold mb-2">When does a free session count?</h3>
               <p className="text-white/60 text-sm">
-                Yes! You can cancel your subscription at any time. You&apos;ll continue to have access until the end of your current billing period.
+                You use one session when you finish one question or a full mock interview. Retries and follow-ups in that session are included. Resume unfinished practice in <Link className="underline" href="/history">History</Link>.
               </p>
             </div>
             <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6">
-              <h3 className="text-white font-semibold mb-2">What happens after my free sessions?</h3>
+              <h3 className="text-white font-semibold mb-2">What happens after my third free session?</h3>
               <p className="text-white/60 text-sm">
-                Your free sessions stay in your history. Upgrade to Pro to keep practicing with unlimited sessions. You can review your saved answers in History.
+                You won’t be charged. You can still review saved recordings and feedback in <Link className="underline" href="/history">History</Link>. Choose Pro to start more sessions.
               </p>
             </div>
             <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6">
-              <h3 className="text-white font-semibold mb-2">Do you offer refunds?</h3>
+              <h3 className="text-white font-semibold mb-2">How does Pro renew?</h3>
               <p className="text-white/60 text-sm">
-                For a refund request, email <a className="underline" href="mailto:contact@pitcht.us">contact@pitcht.us</a> from your account address.
-                Include the charge date. See the <Link className="underline" href="/terms">Terms of Service</Link> for details.
+                Stripe bills $14.99 each month or $149 once a year, depending on your plan. Both renew automatically until you cancel.
+              </p>
+            </div>
+            <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6">
+              <h3 className="text-white font-semibold mb-2">How do I cancel Pro?</h3>
+              <p className="text-white/60 text-sm">
+                In <Link className="underline" href="/settings">Settings</Link>, choose Manage Subscription &amp; Billing or Manage existing billing. Complete cancellation in Stripe before renewal. You’ll keep Pro through the end of the paid period. A request to delete your account won’t stop renewals.
+              </p>
+            </div>
+            <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6">
+              <h3 className="text-white font-semibold mb-2">Can I get a refund?</h3>
+              <p className="text-white/60 text-sm break-words">
+                Payments are generally nonrefundable unless a technical failure prevented you from using Pitcht or the law requires a refund. Any refund rights you already have still apply. Email <a className="underline" href="mailto:contact@pitcht.us">contact@pitcht.us</a> from your account address with the charge date. See <Link className="underline" href="/terms">section 7 of the terms</Link>.
               </p>
             </div>
           </div>
