@@ -1,5 +1,6 @@
 'use client';
 
+import { PracticeMeasures, PracticeScores } from '@/components/PracticeMeasures';
 import RecordingReview from '@/components/RecordingReview';
 import TakeChanges from '@/components/TakeChanges';
 
@@ -7,7 +8,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { use } from 'react';
 import { useRouter } from 'next/navigation';
-import { Briefcase, GraduationCap, TrendingUp, Target, Sparkles, BarChart3, BookOpen, Lightbulb, ListChecks, type LucideIcon } from 'lucide-react';
+import { Briefcase, GraduationCap, TrendingUp, Target, Sparkles, BookOpen, Lightbulb, ListChecks, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useInterview } from '@/context/InterviewContext';
 import { getSessionDetails } from '@/services/sessionManager';
@@ -44,7 +45,7 @@ interface Recording {
       exampleQuality?: string;
     };
     strengths: { area: string; detail: string }[];
-    improvements: { area: string; detail: string; suggestion: string; priority: string; example?: string }[];
+    improvements: { area: string; detail: string; suggestion: string; evidence?: string; priority: string; example?: string }[];
     next_steps?: string[];
   }>;
 }
@@ -296,66 +297,9 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
 
                   {selectedRecording.analyses && selectedRecording.analyses.length > 0 ? (
                     <div className="space-y-4">
-                      {/* #31 Biggest Improvement Callout */}
-                      {selectedRecording.analyses[0].content_score !== undefined &&
-                       selectedRecording.analyses[0].communication_score !== undefined &&
-                       selectedRecording.analyses[0].delivery_score !== undefined && (() => {
-                        const scores = [
-                          { label: 'Content', score: selectedRecording.analyses[0].content_score! },
-                          { label: 'Comms', score: selectedRecording.analyses[0].communication_score! },
-                          { label: 'Delivery', score: selectedRecording.analyses[0].delivery_score! },
-                        ];
-                        const lowest = scores.reduce((a, b) => a.score <= b.score ? a : b);
-                        const allGood = scores.every(s => s.score >= 70);
-                        const borderColor = allGood ? 'border-green-400/50' : lowest.score < 50 ? 'border-red-400/60' : 'border-yellow-400/60';
-                        const textColor = allGood ? 'text-green-300' : lowest.score < 50 ? 'text-red-300' : 'text-yellow-300';
-                        const message = allGood
-                          ? `Strong session — your lowest was ${lowest.label} (${lowest.score}). Keep going.`
-                          : lowest.score < 50
-                            ? (lowest.label === 'Content' ? 'Add a concrete example to anchor your answer.'
-                                : lowest.label === 'Comms' ? 'Structure before you speak — try the STAR method.'
-                                : 'Keep practicing — confidence builds with repetition.')
-                            : (lowest.label === 'Content' ? 'Sharpen with a specific metric or outcome.'
-                                : lowest.label === 'Comms' ? 'Tighten transitions between your ideas.'
-                                : 'Reduce filler words and your presence will jump.');
-                        return (
-                          <div className={`border-l-2 ${borderColor} pl-3 py-0.5`}>
-                            <p className={`text-xs font-medium ${textColor} leading-relaxed`}>
-                              {!allGood && <span className="text-white/50 mr-1">Focus on {lowest.label}:</span>}
-                              {message}
-                            </p>
-                          </div>
-                        );
-                      })()}
-
-                      {/* 3-Score System */}
-                      {(selectedRecording.analyses[0].content_score !== undefined ||
-                        selectedRecording.analyses[0].communication_score !== undefined ||
-                        selectedRecording.analyses[0].delivery_score !== undefined) && (
-                        <div className="grid grid-cols-3 gap-2 mb-4">
-                          {[
-                            { label: 'Content', score: selectedRecording.analyses[0].content_score },
-                            { label: 'Comms', score: selectedRecording.analyses[0].communication_score },
-                            { label: 'Delivery', score: selectedRecording.analyses[0].delivery_score },
-                          ].map(({ label, score }) => score !== undefined ? (
-                            <div key={label} className="bg-white/5 rounded-xl px-1 py-3 sm:px-3 text-center">
-                              <div className="text-[10px] text-white/40 uppercase tracking-wide mb-1">{label}</div>
-                              <div className={`text-xl font-bold ${
-                                score >= 70 ? 'text-green-400' :
-                                score >= 50 ? 'text-yellow-400' :
-                                'text-red-400'
-                              }`}>{score}</div>
-                              <div className="text-[10px] text-white/30">/100</div>
-                              <div className="text-[10px] text-white/40 mt-0.5 leading-tight">
-                                {label === 'Content' && (score >= 70 ? 'Strong' : score >= 50 ? 'Add examples' : 'Needs depth')}
-                                {label === 'Comms' && (score >= 70 ? 'Articulate' : score >= 50 ? 'Clarify ideas' : 'Unclear')}
-                                {label === 'Delivery' && (score >= 70 ? 'Confident' : score >= 50 ? 'Watch pacing' : 'Keep practicing')}
-                              </div>
-                            </div>
-                          ) : null)}
-                        </div>
-                      )}
-
+                      <PracticeScores content={selectedRecording.analyses[0].content_score}
+                        clarity={selectedRecording.analyses[0].communication_score}
+                        delivery={selectedRecording.analyses[0].delivery_score} />
                       <p className="text-white/80 text-sm leading-relaxed">
                         {selectedRecording.analyses[0].summary}
                       </p>
@@ -387,134 +331,9 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                   )}
                 </div>
 
-                {/* Performance Metrics Card */}
-                <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-3xl p-4 sm:p-6 space-y-5">
-                  <h3 className="text-lg font-semibold mb-2 text-white/90 flex items-center gap-2">
-                    <BarChart3 className="w-4 h-4" strokeWidth={1.75} /> Performance Metrics
-                  </h3>
-
-                  {/* Speech Metrics */}
-                  <div className="space-y-4">
-                    <div className="flex items-center gap-2 mb-1">
-                      <div className="w-1 h-1 rounded-full bg-blue-400"></div>
-                      <span className="text-[10px] text-white/40 uppercase tracking-wider font-semibold">Speech Analysis</span>
-                    </div>
-
-                    {/* Clarity Score */}
-                    <div>
-                      <div className="flex justify-between text-xs mb-1 text-white/60">
-                        <span>Clarity</span>
-                        <span>{selectedRecording.clarity_score == null ? '—' : selectedRecording.clarity_score + '%'}</span>
-                      </div>
-                      <div className="h-2 bg-white/10 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-green-400 to-emerald-300 transition-all duration-1000"
-                          style={{ width: `${selectedRecording.clarity_score || 0}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Pacing Score */}
-                    <div>
-                      <div className="flex justify-between text-xs mb-1 text-white/60">
-                        <span>Pacing</span>
-                        <span>{selectedRecording.pacing_score == null ? '—' : selectedRecording.pacing_score + '%'}</span>
-                      </div>
-                      <div className="h-2 bg-white/10 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-blue-400 to-cyan-300 transition-all duration-1000"
-                          style={{ width: `${selectedRecording.pacing_score || 0}%` }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Video Metrics */}
-                  {(selectedRecording.eye_contact_percentage || selectedRecording.presence_score) && (
-                    <div className="space-y-4 pt-4 border-t border-white/10">
-                      <div className="flex items-center gap-2 mb-1">
-                        <div className="w-1 h-1 rounded-full bg-purple-400"></div>
-                        <span className="text-[10px] text-white/40 uppercase tracking-wider font-semibold">Video Analysis</span>
-                      </div>
-
-                      {/* Eye Contact */}
-                      {selectedRecording.eye_contact_percentage && (
-                        <div>
-                          <div className="flex justify-between text-xs mb-1 text-white/60">
-                            <span>Eye Contact</span>
-                            <span>{selectedRecording.eye_contact_percentage}%</span>
-                          </div>
-                          <div className="h-2 bg-white/10 rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-gradient-to-r from-purple-400 to-violet-300 transition-all duration-1000"
-                              style={{ width: `${selectedRecording.eye_contact_percentage}%` }}
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Presence Score */}
-                      {selectedRecording.presence_score && (
-                        <div>
-                          <div className="flex justify-between text-xs mb-1 text-white/60">
-                            <span>Overall Presence</span>
-                            <span>{selectedRecording.presence_score}%</span>
-                          </div>
-                          <div className="h-2 bg-white/10 rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-gradient-to-r from-orange-400 to-red-400 transition-all duration-1000"
-                              style={{ width: `${selectedRecording.presence_score}%` }}
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Stats Row */}
-                  <div className="grid grid-cols-2 gap-4 pt-2">
-                    <div className="bg-white/5 rounded-xl p-3">
-                      <div className="text-[10px] text-white/50 uppercase tracking-wider mb-1">Words/Min</div>
-                      <div className={`text-2xl font-bold ${
-                        (selectedRecording.words_per_minute || 0) >= 120 && (selectedRecording.words_per_minute || 0) <= 150 ? 'text-green-400' :
-                        (selectedRecording.words_per_minute || 0) >= 100 && (selectedRecording.words_per_minute || 0) <= 170 ? 'text-yellow-400' :
-                        (selectedRecording.words_per_minute || 0) > 0 ? 'text-red-400' : 'text-white'
-                      }`}>{selectedRecording.words_per_minute ?? '—'}</div>
-                      <div className="text-[10px] text-white/30 mt-0.5">ideal: 120–150</div>
-                    </div>
-                    <div className="bg-white/5 rounded-xl p-3">
-                      <div className="text-[10px] text-white/50 uppercase tracking-wider mb-1">Filler Words</div>
-                      <div className="text-2xl font-bold text-yellow-300">{selectedRecording.filler_word_count ?? '—'}</div>
-                      {selectedRecording.filler_word_count != null && selectedRecording.duration && selectedRecording.duration > 0 ? (
-                        <div className="text-[10px] text-white/30 mt-0.5">
-                          {((selectedRecording.filler_word_count || 0) / selectedRecording.duration * 60).toFixed(1)}/min
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  {/* Expression coaching */}
-                  {selectedRecording.dominant_emotion && (
-                    <div className="pt-2 border-t border-white/10">
-                      <div className="text-[10px] text-white/40 uppercase tracking-wider mb-2 flex items-center gap-2">
-                        <div className="w-1 h-1 rounded-full bg-indigo-400"></div>
-                        <span className="font-semibold">Expression</span>
-                      </div>
-                      <div className="flex flex-col gap-1.5">
-                        <div className="bg-white/5 border border-white/10 self-start px-3 py-1 rounded-full">
-                          <span className="text-xs font-medium text-white/80 capitalize">{selectedRecording.dominant_emotion}</span>
-                        </div>
-                        <p className="text-[11px] text-white/50 leading-relaxed">
-                          {selectedRecording.dominant_emotion === 'confident' && 'Good — you projected authority. Keep it up.'}
-                          {selectedRecording.dominant_emotion === 'happy' && 'Great presence — your enthusiasm comes through.'}
-                          {selectedRecording.dominant_emotion === 'neutral' && 'Try adding vocal energy and micro-smiles on key points.'}
-                          {selectedRecording.dominant_emotion === 'nervous' && 'Take a slow breath before answering to settle nerves.'}
-                          {selectedRecording.dominant_emotion === 'tense' && 'Relax your jaw and pause briefly before responding.'}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <PracticeMeasures path={selectedRecording.video_url} duration={selectedRecording.duration}
+                  wpm={selectedRecording.words_per_minute} hesitations={selectedRecording.filler_word_count}
+                  gaze={selectedRecording.eye_contact_percentage} />
               </div>
             )}
 
@@ -559,7 +378,7 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
                 {/* Detailed Improvements with Framework Examples */}
                 <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-3xl p-4 sm:p-6">
                   <h3 className="text-lg font-semibold mb-4 text-white/90 flex items-center gap-2">
-                    <BookOpen className="w-4 h-4" strokeWidth={1.75} /> Coaching Framework Examples
+                    <BookOpen className="w-4 h-4" strokeWidth={1.75} /> What to try next
                   </h3>
                   <div className="space-y-4">
                     {selectedRecording.analyses[0].improvements.map((improvement, idx) => (
@@ -579,6 +398,8 @@ export default function SessionDetailsPage({ params }: { params: Promise<{ id: s
 
                         {/* Area & Detail */}
                         <h4 className="text-white font-semibold mt-3 capitalize">{improvement.area}</h4>
+                        {improvement.evidence && selectedRecording?.transcript?.includes(improvement.evidence) &&
+                            <blockquote className="my-2 border-l-2 border-sky-200/60 pl-3 text-sm text-sky-100">“{improvement.evidence}”</blockquote>}
                         <p className="text-white/70 text-sm mt-1">{improvement.detail}</p>
 
                         {/* Suggestion */}

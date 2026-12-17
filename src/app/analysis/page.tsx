@@ -1,6 +1,9 @@
 'use client';
 
-import { isAudioPath, isAccountRecording } from '@/utils/recording';
+import { retryEvidence, coachingContext } from '@/utils/coaching';
+import { coachingTip, sameQuestionTakes, followUpSource } from '@/utils/takes';
+import { isAudioPath, isAccountRecording, recordingSeconds } from '@/utils/recording';
+import { PracticeMeasures, PracticeScores } from '@/components/PracticeMeasures';
 import RecordingReview from '@/components/RecordingReview';
 import TakeChanges from '@/components/TakeChanges';
 
@@ -10,7 +13,7 @@ import { apiFetch } from '@/utils/api';
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { Sparkles, BarChart3, Target, BookOpen, Lightbulb, ListChecks, AlertTriangle } from 'lucide-react';
+import { Sparkles, Target, BookOpen, Lightbulb, ListChecks, AlertTriangle } from 'lucide-react';
 import { useInterview, Recording } from '@/context/InterviewContext';
 import { useAuth } from '@/context/AuthContext';
 import TranscriptViewer from '@/components/TranscriptViewer';
@@ -25,6 +28,7 @@ import type { GenerateFeedbackResponse } from '@/app/api/generate-feedback/route
 // Used when hydrating /analysis directly from ?sessionId= (post-interview, refresh, deep link).
 type DbRecordingRow = {
     id: string;
+    analyses?: Recording['coach'][] | Recording['coach'];
     question_id?: string | null;
     video_url?: string | null;
     created_at?: string | null;
@@ -56,6 +60,7 @@ function dbRowToRecording(row: DbRecordingRow, question?: DbQuestionRow): Record
         questionText: question?.question_text || '',
         videoUrl: row.video_url || undefined,
         recordingId: row.id,
+        coach: Array.isArray(row.analyses) ? row.analyses[0] : row.analyses,
         timestamp: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
         transcript: row.transcript || undefined,
         duration: row.duration ?? undefined,
@@ -65,9 +70,6 @@ function dbRowToRecording(row: DbRecordingRow, question?: DbQuestionRow): Record
         pacingScore: row.pacing_score ?? undefined,
         eyeContactPercentage: row.eye_contact_percentage ?? undefined,
         gazeStability: row.gaze_stability ?? undefined,
-        dominantEmotion: row.dominant_emotion || undefined,
-        emotionConfidence: row.emotion_confidence ?? undefined,
-        presenceScore: row.presence_score ?? undefined,
     };
 }
 
@@ -130,6 +132,15 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
     );
     const hasRecordings = recordings.length > 0;
     const selectedRecording = recordings.find(r => r.recordingId === selectedId) ?? recordings[0];
+    const previous = useMemo(() => {
+        if (!selectedRecording?.questionId) return;
+        const takes = sameQuestionTakes(recordings, selectedRecording.questionId);
+        const index = takes.findIndex(r => r.recordingId === selectedRecording.recordingId);
+        return index > 0 ? takes[index - 1] : undefined;
+    }, [recordings, selectedRecording]);
+
+    const source = questions.length === 2 && selectedRecording?.questionId === questions[1].id
+        ? followUpSource(recordings, questions[0].id, selectedRecording.questionText) : undefined;
 
     // Hydrate the full session (questions + recordings + analyses) from Supabase
     useEffect(() => {
@@ -173,7 +184,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
 
     // ── Transcript-completion polling ───────────────────────────────────────
     //
-    // The /interview page kicks off Whisper transcription as a background
+    // The /interview page kicks off transcription as a background
     // promise. If the user clicked through the last question while a
     // transcription was still in-flight, the recordings row exists in the
     // DB but transcript / words_per_minute / clarity_score are still null.
@@ -195,14 +206,8 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
         if (!sessionIdParam || !user || authLoading) return;
         if (!hydratedRecordings || hydratedRecordings.length === 0) return;
 
-        // A row is "incomplete" if its transcript hasn't landed yet OR if
-        // transcript exists but the speech metrics that derive from it
-        // haven't been written yet (the transcribe → metrics → DB-update
-        // chain on /interview writes both atomically, so a partial state
-        // means we just caught it mid-flight).
-        const hasIncompleteRow = hydratedRecordings.some(
-            (r) => !r.transcript || r.wordsPerMinute === undefined
-        );
+        // A transcript is complete even when no measured pace is available.
+        const hasIncompleteRow = hydratedRecordings.some(r => !r.transcript);
         if (!hasIncompleteRow) return;
 
         // Cap attempts so we never poll forever on a row that genuinely
@@ -300,14 +305,11 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                             nextSteps: analysis.next_steps,
                             diagnosis: analysis.diagnosis ?? undefined,
                             metrics: {
-                                wordsPerMinute: selectedRecording.wordsPerMinute || 0,
+                                wordsPerMinute: selectedRecording.wordsPerMinute,
                                 fillerWordCount: selectedRecording.fillerWordCount || 0,
                                 clarityScore: selectedRecording.clarityScore || 0,
-                                pacingScore: selectedRecording.pacingScore || 0,
+                                pacingScore: selectedRecording.pacingScore,
                                 totalWords: 0,
-                                eyeContactPercentage: selectedRecording.eyeContactPercentage,
-                                dominantEmotion: selectedRecording.dominantEmotion,
-                                presenceScore: selectedRecording.presenceScore,
                             },
                             generatedAt: analysis.created_at,
                         });
@@ -341,12 +343,9 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                         sessionType: sessionType || 'job-interview',
                         questionText: selectedRecording.questionText,
                         transcript: selectedRecording.transcript,
-                        context: sessionContext || '', // ✅ FIXED: Pass job description for personalized examples
+                        context: coachingContext(sessionContext || '', '', source),
+                        retry: retryEvidence(previous?.transcript, selectedRecording.transcript, coachingTip(previous?.coach?.improvements)?.suggestion),
                         duration: selectedRecording.duration,
-                        // Sprint 5A: Include video metrics
-                        eyeContactPercentage: selectedRecording.eyeContactPercentage,
-                        dominantEmotion: selectedRecording.dominantEmotion,
-                        presenceScore: selectedRecording.presenceScore,
                     }),
                 });
 
@@ -400,7 +399,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
 
         void loadOrGenerateFeedback();
         return () => { cancelled = true; };
-    }, [selectedRecording, sessionType, sessionContext, feedbackRetryNonce, user]);
+    }, [selectedRecording, previous, source, sessionType, sessionContext, feedbackRetryNonce, user]);
 
     // Retry failed feedback generation by re-running the effect above. Bumping
     // the nonce is the single source of truth for the generate/save pipeline —
@@ -443,9 +442,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
             const audio = voice ? videoBlob : await extractSpeech(videoBlob);
             const formData = new FormData();
             formData.append('audio', audio, voice ? (recording.videoUrl.endsWith('.m4a') ? 'speech.m4a' : 'speech.webm') : 'recording.wav');
-            if (recording.questionText) {
-                formData.append('prompt', recording.questionText);
-            }
+            if (recording.duration) formData.append('duration', String(recording.duration));
 
             const { data: { session } } = await supabase.auth.getSession();
             if (!user || session?.user.id !== user.id) throw new Error('Please sign in to the original account to retry.');
@@ -463,7 +460,8 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
             }
 
             const result = await transcribeResponse.json();
-            const { transcript, duration } = result;
+            const { transcript } = result;
+            const duration = recordingSeconds(recording.duration, result.duration);
 
             if (!transcript) throw new Error('No transcript returned');
 
@@ -473,7 +471,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
             // Update database
             const updateData = {
                 transcript,
-                duration: duration ? Math.round(duration) : undefined,
+                duration: duration ? Math.max(1, Math.round(duration)) : undefined,
                 words_per_minute: speechMetrics.wordsPerMinute !== undefined ? Math.max(0, Math.min(400, Math.round(speechMetrics.wordsPerMinute))) : undefined,
                 filler_word_count: speechMetrics.fillerWordCount !== undefined ? Math.max(0, Math.round(speechMetrics.fillerWordCount)) : undefined,
                 clarity_score: speechMetrics.clarityScore !== undefined ? Math.max(0, Math.min(100, Math.round(speechMetrics.clarityScore))) : undefined,
@@ -670,64 +668,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                                                 />
                                             )}
 
-                                            {/* #31 Biggest Improvement Callout */}
-                                            {feedback.contentScore !== undefined &&
-                                             feedback.communicationScore !== undefined &&
-                                             feedback.deliveryScore !== undefined && (() => {
-                                                const scores = [
-                                                    { label: 'Content', score: feedback.contentScore! },
-                                                    { label: 'Comms', score: feedback.communicationScore! },
-                                                    { label: 'Delivery', score: feedback.deliveryScore! },
-                                                ];
-                                                const lowest = scores.reduce((a, b) => a.score <= b.score ? a : b);
-                                                const allGood = scores.every(s => s.score >= 70);
-                                                const borderColor = allGood ? 'border-green-400/50' : lowest.score < 50 ? 'border-red-400/60' : 'border-yellow-400/60';
-                                                const textColor = allGood ? 'text-green-300' : lowest.score < 50 ? 'text-red-300' : 'text-yellow-300';
-                                                const message = allGood
-                                                    ? `Strong session — your lowest was ${lowest.label} (${lowest.score}). Keep going.`
-                                                    : lowest.score < 50
-                                                        ? (lowest.label === 'Content' ? 'Add a concrete example to anchor your answer.'
-                                                            : lowest.label === 'Comms' ? 'Structure before you speak — try the STAR method.'
-                                                            : 'Keep practicing — confidence builds with repetition.')
-                                                        : (lowest.label === 'Content' ? 'Sharpen with a specific metric or outcome.'
-                                                            : lowest.label === 'Comms' ? 'Tighten transitions between your ideas.'
-                                                            : 'Reduce filler words and your presence will jump.');
-                                                return (
-                                                    <div className={`border-l-2 ${borderColor} pl-3 py-0.5`}>
-                                                        <p className={`text-xs font-medium ${textColor} leading-relaxed`}>
-                                                            {!allGood && <span className="text-white/50 mr-1">Focus on {lowest.label}:</span>}
-                                                            {message}
-                                                        </p>
-                                                    </div>
-                                                );
-                                            })()}
-
-                                            {/* Score Breakdown */}
-                                            {(feedback.contentScore !== undefined || feedback.communicationScore !== undefined || feedback.deliveryScore !== undefined) && (
-                                                <div className="grid grid-cols-3 gap-2 mb-4">
-                                                    {[
-                                                        { label: 'Content', score: feedback.contentScore },
-                                                        { label: 'Comms', score: feedback.communicationScore },
-                                                        { label: 'Delivery', score: feedback.deliveryScore },
-                                                    ].map(({ label, score }) => score !== undefined ? (
-                                                        <div key={label} className="bg-white/5 rounded-xl px-1 py-3 sm:px-3 text-center">
-                                                            <div className="text-[10px] text-white/40 uppercase tracking-wide mb-1">{label}</div>
-                                                            <div className={`text-xl font-bold ${
-                                                                score >= 70 ? 'text-green-400' :
-                                                                score >= 50 ? 'text-yellow-400' :
-                                                                'text-red-400'
-                                                            }`}>{score}</div>
-                                                            <div className="text-[10px] text-white/30">/100</div>
-                                                            <div className="text-[10px] text-white/40 mt-0.5 leading-tight">
-                                                                {label === 'Content' && (score >= 70 ? 'Strong' : score >= 50 ? 'Add examples' : 'Needs depth')}
-                                                                {label === 'Comms' && (score >= 70 ? 'Articulate' : score >= 50 ? 'Clarify ideas' : 'Unclear')}
-                                                                {label === 'Delivery' && (score >= 70 ? 'Confident' : score >= 50 ? 'Watch pacing' : 'Keep practicing')}
-                                                            </div>
-                                                        </div>
-                                                    ) : null)}
-                                                </div>
-                                            )}
-
+                                            <PracticeScores content={feedback.contentScore} clarity={feedback.communicationScore} delivery={feedback.deliveryScore} />
                                             <p className="text-white/80 text-sm leading-relaxed">{feedback.summary}</p>
 
                                             {feedback.strengths.length > 0 && (
@@ -808,171 +749,9 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                                     )}
                                 </div>
 
-                                {/* Performance Metrics Card */}
-                                <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-3xl p-4 sm:p-6 space-y-5">
-                                    <h3 className="text-lg font-semibold mb-2 text-white/90 flex items-center gap-2">
-                                        <BarChart3 className="w-4 h-4" strokeWidth={1.75} /> Performance Metrics
-                                    </h3>
-
-                                    {(() => {
-                                        // Read metrics from database (already calculated during transcription)
-                                        const clarityScore = selectedRecording.clarityScore || 0;
-                                        const pacingScore = selectedRecording.pacingScore || 0;
-                                        const wpm = selectedRecording.wordsPerMinute || 0;
-                                        const fillerCount = selectedRecording.fillerWordCount || 0;
-
-                                        // Sprint 5A: Video metrics
-                                        const eyeContact = selectedRecording.eyeContactPercentage || 0;
-                                        const gazeStability = selectedRecording.gazeStability || 0;
-                                        const presenceScore = selectedRecording.presenceScore || 0;
-                                        const dominantEmotion = selectedRecording.dominantEmotion || null;
-
-                                        const hasVideoMetrics = selectedRecording.eyeContactPercentage != null || selectedRecording.gazeStability != null || selectedRecording.presenceScore != null || dominantEmotion;
-
-                                        return (
-                                            <>
-                                                {/* Speech Metrics Section */}
-                                                <div className="space-y-4">
-                                                    <div className="flex items-center gap-2 mb-1">
-                                                        <div className="w-1 h-1 rounded-full bg-blue-400"></div>
-                                                        <span className="text-[10px] text-white/40 uppercase tracking-wider font-semibold">Speech Analysis</span>
-                                                    </div>
-
-                                                    {/* Clarity Score */}
-                                                    <div>
-                                                        <div className="flex justify-between text-xs mb-1 text-white/60">
-                                                            <span>Clarity</span>
-                                                            <span>{selectedRecording.clarityScore == null ? '—' : clarityScore + '%'}</span>
-                                                        </div>
-                                                        <div className="h-2 bg-white/10 rounded-full overflow-hidden">
-                                                            <div
-                                                                className="h-full bg-gradient-to-r from-green-400 to-emerald-300 transition-all duration-1000"
-                                                                style={{ width: `${clarityScore}%` }}
-                                                            />
-                                                        </div>
-                                                    </div>
-
-                                                    {/* Pacing Score */}
-                                                    <div>
-                                                        <div className="flex justify-between text-xs mb-1 text-white/60">
-                                                            <span>Pacing</span>
-                                                            <span>{selectedRecording.pacingScore == null ? '—' : pacingScore + '%'}</span>
-                                                        </div>
-                                                        <div className="h-2 bg-white/10 rounded-full overflow-hidden">
-                                                            <div
-                                                                className="h-full bg-gradient-to-r from-blue-400 to-cyan-300 transition-all duration-1000"
-                                                                style={{ width: `${pacingScore}%` }}
-                                                            />
-                                                        </div>
-                                                    </div>
-                                                </div>
-
-                                                {/* Video Metrics Section */}
-                                                <div className="space-y-4 pt-4 border-t border-white/10">
-                                                    <div className="flex items-center gap-2 mb-1">
-                                                        <div className="w-1 h-1 rounded-full bg-purple-400"></div>
-                                                        <span className="text-[10px] text-white/40 uppercase tracking-wider font-semibold">Video Analysis</span>
-                                                    </div>
-
-                                                    {hasVideoMetrics ? (
-                                                        <>
-                                                            {/* Eye Contact Score — always shown when video metrics exist, even at 0% */}
-                                                            <div>
-                                                                <div className="flex justify-between text-xs mb-1 text-white/60">
-                                                                    <span>Eye Contact</span>
-                                                                    <span>{selectedRecording.eyeContactPercentage == null ? '—' : eyeContact + '%'}</span>
-                                                                </div>
-                                                                <div className="h-2 bg-white/10 rounded-full overflow-hidden">
-                                                                    <div
-                                                                        className="h-full bg-gradient-to-r from-purple-400 to-violet-300 transition-all duration-1000"
-                                                                        style={{ width: `${eyeContact}%` }}
-                                                                    />
-                                                                </div>
-                                                            </div>
-
-                                                            {/* Gaze Stability — always shown when video metrics exist, even at 0% */}
-                                                            <div>
-                                                                <div className="flex justify-between text-xs mb-1 text-white/60">
-                                                                    <span>Gaze Stability</span>
-                                                                    <span>{selectedRecording.gazeStability == null ? '—' : gazeStability + '%'}</span>
-                                                                </div>
-                                                                <div className="h-2 bg-white/10 rounded-full overflow-hidden">
-                                                                    <div
-                                                                        className="h-full bg-gradient-to-r from-pink-400 to-rose-300 transition-all duration-1000"
-                                                                        style={{ width: `${gazeStability}%` }}
-                                                                    />
-                                                                </div>
-                                                            </div>
-
-                                                            {/* Presence Score — always shown when video metrics exist, even at 0% */}
-                                                            <div>
-                                                                <div className="flex justify-between text-xs mb-1 text-white/60">
-                                                                    <span>Overall Presence</span>
-                                                                    <span>{selectedRecording.presenceScore == null ? '—' : presenceScore + '%'}</span>
-                                                                </div>
-                                                                <div className="h-2 bg-white/10 rounded-full overflow-hidden">
-                                                                    <div
-                                                                        className="h-full bg-gradient-to-r from-orange-400 to-red-400 transition-all duration-1000"
-                                                                        style={{ width: `${presenceScore}%` }}
-                                                                    />
-                                                                </div>
-                                                            </div>
-                                                        </>
-                                                    ) : (
-                                                        <div className="bg-white/5 rounded-xl px-1 py-3 sm:px-3 text-center">
-                                                            <p className="text-white/40 text-xs">
-                                                                {isAudioPath(selectedRecording.videoUrl) ? 'Microphone only' : 'Video metrics unavailable'}
-                                                            </p>
-                                                            <p className="text-white/30 text-[10px] mt-1">
-                                                                {isAudioPath(selectedRecording.videoUrl) ? 'Your camera stayed off for this take.' : 'Camera tracking was inactive for this take.'}
-                                                            </p>
-                                                        </div>
-                                                    )}
-                                                </div>
-
-                                                {/* Stats Row */}
-                                                <div className="grid grid-cols-2 gap-4 pt-2">
-                                                    <div className="bg-white/5 rounded-xl p-3">
-                                                        <div className="text-[10px] text-white/50 uppercase tracking-wider mb-1">Words/Min</div>
-                                                        <div className={`text-2xl font-bold ${wpm >= 120 && wpm <= 150 ? 'text-green-400' : wpm >= 100 && wpm <= 170 ? 'text-yellow-400' : wpm > 0 ? 'text-red-400' : 'text-white'}`}>{selectedRecording.wordsPerMinute ?? '—'}</div>
-                                                        <div className="text-[10px] text-white/30 mt-0.5">ideal: 120–150</div>
-                                                    </div>
-                                                    <div className="bg-white/5 rounded-xl p-3">
-                                                        <div className="text-[10px] text-white/50 uppercase tracking-wider mb-1">Filler Words</div>
-                                                        <div className="text-2xl font-bold text-yellow-300">{selectedRecording.fillerWordCount ?? '—'}</div>
-                                                        {selectedRecording.fillerWordCount != null && selectedRecording.duration && selectedRecording.duration > 0 ? (
-                                                            <div className="text-[10px] text-white/30 mt-0.5">
-                                                                {(fillerCount / selectedRecording.duration * 60).toFixed(1)}/min
-                                                            </div>
-                                                        ) : null}
-                                                    </div>
-                                                </div>
-
-                                                {/* Expression coaching */}
-                                                {dominantEmotion && (
-                                                    <div className="pt-2 border-t border-white/10">
-                                                        <div className="text-[10px] text-white/40 uppercase tracking-wider mb-2 flex items-center gap-2">
-                                                            <div className="w-1 h-1 rounded-full bg-indigo-400"></div>
-                                                            <span className="font-semibold">Expression</span>
-                                                        </div>
-                                                        <div className="flex flex-col gap-1.5">
-                                                            <div className="bg-white/5 border border-white/10 self-start px-3 py-1 rounded-full">
-                                                                <span className="text-xs font-medium text-white/80 capitalize">{dominantEmotion}</span>
-                                                            </div>
-                                                            <p className="text-[11px] text-white/50 leading-relaxed">
-                                                                {dominantEmotion === 'confident' && 'Good — you projected authority. Keep it up.'}
-                                                                {dominantEmotion === 'happy' && 'Great presence — your enthusiasm comes through.'}
-                                                                {dominantEmotion === 'neutral' && 'Try adding vocal energy and micro-smiles on key points.'}
-                                                                {dominantEmotion === 'nervous' && 'Take a slow breath before answering to settle nerves.'}
-                                                                {dominantEmotion === 'tense' && 'Relax your jaw and pause briefly before responding.'}
-                                                            </p>
-                                                        </div>
-                                                    </div>
-                                                )}
-                                            </>
-                                        );
-                                    })()}
-                                </div>
+                                <PracticeMeasures path={selectedRecording.videoUrl} duration={selectedRecording.duration}
+                                    wpm={selectedRecording.wordsPerMinute} hesitations={selectedRecording.fillerWordCount}
+                                    gaze={selectedRecording.eyeContactPercentage} />
                             </div>
                         )}
 
@@ -1017,7 +796,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                                 {/* Detailed Improvements with Framework Examples */}
                                 <div className="bg-white/10 backdrop-blur-xl border border-white/20 shadow-xl rounded-3xl p-4 sm:p-6">
                                     <h3 className="text-lg font-semibold mb-4 text-white/90 flex items-center gap-2">
-                                        <BookOpen className="w-4 h-4" strokeWidth={1.75} /> Coaching Framework Examples
+                                        <BookOpen className="w-4 h-4" strokeWidth={1.75} /> What to try next
                                     </h3>
                                     <div className="space-y-4">
                                         {feedback.improvements.map((improvement, idx) => (
@@ -1037,6 +816,8 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
 
                                                     {/* Area & Detail */}
                                                     <h4 className="text-white font-semibold mt-3 capitalize">{improvement.area}</h4>
+                                                    {improvement.evidence && selectedRecording?.transcript?.includes(improvement.evidence) &&
+                                                        <blockquote className="my-2 border-l-2 border-sky-200/60 pl-3 text-sm text-sky-100">“{improvement.evidence}”</blockquote>}
                                                     <p className="text-white/70 text-sm mt-1">{improvement.detail}</p>
 
                                                     {/* Suggestion */}
@@ -1108,7 +889,7 @@ function SessionAnalysis({ sessionIdParam }: { sessionIdParam: string | null }) 
                             </div>
                         )}
 
-                        {selectedRecording?.questionId && <TakeChanges transcripts={recordings
+                        {selectedRecording?.questionId && <TakeChanges goal={coachingTip(previous?.coach?.improvements)?.suggestion} transcripts={recordings
                             .slice(0, recordings.indexOf(selectedRecording) + 1)
                             .filter(row => row.questionId === selectedRecording.questionId).map(row => row.transcript)} />}
                         {selectedRecording && <RecordingReview userId={user?.id} path={selectedRecording.videoUrl}

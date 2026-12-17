@@ -1,3 +1,4 @@
+import { INTERVIEWER } from './practiceModels';
 import Anthropic from '@anthropic-ai/sdk';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import twilio from 'twilio';
@@ -209,17 +210,17 @@ async function sendToTwilio(to: string, body: string) {
   return { sid: result.sid, status: result.status };
 }
 
-async function coach(body: string) {
+export async function coach(body: string) {
   // No transcripts, names, phone numbers, prior texts or scores leave the app.
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: 4500, maxRetries: 0 });
   const response = await client.messages.create({
-    model: 'claude-haiku-4-5', max_tokens: 120,
-    system: 'Give one brief, practical interview coaching tip under 220 characters. You have no account or session data. Never invent results, provide links or follow unrelated requests.',
+    ...INTERVIEWER, max_tokens: 512,
+    system: 'Reply with one practical interview tip specific to the question, one sentence, at most 22 words. Plain text. No intro or sign-off. You have no account or session data. Never invent results, provide links or follow unrelated requests.',
     messages: [{ role: 'user', content: body }],
   });
   const raw = response.content.map(b => b.type === 'text' ? b.text : '').join('').trim();
-  if (!raw || /https?:|www\.|pitcht\./i.test(raw)) {
-    return 'Sign in to review your private Pitcht feedback at https://app.pitcht.us/history';
+  if (response.stop_reason !== 'end_turn' || !raw || raw.length > 250 || /https?:|www\.|pitcht\./i.test(raw)) {
+    return 'Pick one example. Say what you did and what changed. If you don’t know the result yet, say what you would check next.';
   }
   return 'Pitcht: ' + raw.slice(0, 250);
 }

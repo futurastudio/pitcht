@@ -2,6 +2,8 @@ import { verifiedAccount } from '@/services/practiceServer';
 import { MAX_CONTEXT_CHARS } from '@/utils/practiceLimits';
 import { NextRequest, NextResponse } from 'next/server';
 import { generateFeedback } from '@/services/claude';
+import { WORDING_CHANGES, type RetryEvidence } from '@/utils/coaching';
+import { recordingSeconds } from '@/utils/recording';
 import { analyzeSpeech } from '@/services/speechAnalyzer';
 import type { SessionType } from '@/types/interview';
 import type { Diagnosis } from '@/utils/diagnosisTaxonomy';
@@ -13,17 +15,14 @@ export interface GenerateFeedbackRequest {
   transcript: string;
   context: string; // Original job description/presentation topic
   duration?: number;
-  // Sprint 4: Video Analysis Metrics
-  eyeContactPercentage?: number;
-  dominantEmotion?: string;
-  presenceScore?: number;
+  retry?: RetryEvidence;
 }
 
 export interface GenerateFeedbackResponse {
   overallScore: number;
   contentScore?: number;          // NEW: Content quality score
   communicationScore?: number;    // NEW: Communication effectiveness score
-  deliveryScore?: number;         // NEW: Delivery score (pace, presence, etc.)
+  deliveryScore?: number;         // NEW: Pace on sufficiently long recordings
   summary: string;
   communicationPatterns?: {       // NEW: Communication pattern analysis
     usedStructure?: string;
@@ -36,21 +35,19 @@ export interface GenerateFeedbackResponse {
     area: string;
     detail: string;
     suggestion: string;
+    evidence?: string;
+    followUp?: string;
     example?: string;             // NEW: Framework-based examples
     priority: 'high' | 'medium' | 'low';
   }>;
   nextSteps: string[];
   diagnosis?: Diagnosis;
   metrics: {
-    wordsPerMinute: number;
+    wordsPerMinute?: number;
     fillerWordCount: number;
     clarityScore: number;
-    pacingScore: number;
+    pacingScore?: number;
     totalWords: number;
-    // Sprint 4: Video metrics
-    eyeContactPercentage?: number;
-    dominantEmotion?: string;
-    presenceScore?: number;
   };
   generatedAt: string;
 }
@@ -86,8 +83,9 @@ export async function POST(request: NextRequest) {
         || typeof body.questionText !== 'string' || !body.questionText.trim() || body.questionText.length > 5000
         || typeof body.transcript !== 'string' || !body.transcript.trim() || body.transcript.length > 40_000
         || (body.context != null && (typeof body.context !== 'string' || body.context.length > MAX_CONTEXT_CHARS))
-        || (body.dominantEmotion != null && (typeof body.dominantEmotion !== 'string' || body.dominantEmotion.length > 60))
-        || [body.eyeContactPercentage, body.presenceScore, body.duration].some(n => n != null && !Number.isFinite(n))) {
+        || (body.retry != null && (!WORDING_CHANGES.includes(body.retry.wording)
+          || (body.retry.goal != null && (typeof body.retry.goal !== 'string' || body.retry.goal.length > 360))))
+        || (body.duration != null && !Number.isFinite(body.duration))) {
       return NextResponse.json(
         {
           error: 'Check the question, transcript and interview details.',
@@ -97,21 +95,19 @@ export async function POST(request: NextRequest) {
     }
 
     // Analyze speech metrics
-    const speechMetrics = analyzeSpeech(body.transcript, body.duration);
+    const speechMetrics = analyzeSpeech(body.transcript, recordingSeconds(body.duration));
 
-    // Generate AI feedback using Claude (with video metrics if available)
+    // Do not assess delivery on a very short sample or an estimated duration.
     const feedback = await generateFeedback({
       sessionType: body.sessionType,
       question: body.questionText,
       transcript: body.transcript,
       context: body.context || '',
+      retry: body.retry ? { wording: body.retry.wording, goal: body.retry.goal } : undefined,
       analysisData: {
-        wordsPerMinute: speechMetrics.wordsPerMinute,
+        wordsPerMinute: speechMetrics.speakingTime >= 15 && speechMetrics.totalWords >= 20
+          ? speechMetrics.wordsPerMinute : undefined,
         fillerWordCount: speechMetrics.fillerWordCount,
-        // Sprint 4: Include video metrics if provided
-        eyeContactPercentage: body.eyeContactPercentage,
-        dominantEmotion: body.dominantEmotion,
-        presenceScore: body.presenceScore,
       },
     });
 
@@ -124,10 +120,6 @@ export async function POST(request: NextRequest) {
         clarityScore: speechMetrics.clarityScore,
         pacingScore: speechMetrics.pacingScore,
         totalWords: speechMetrics.totalWords,
-        // Sprint 4: Include video metrics if provided
-        eyeContactPercentage: body.eyeContactPercentage,
-        dominantEmotion: body.dominantEmotion,
-        presenceScore: body.presenceScore,
       },
       generatedAt: new Date().toISOString(),
     };

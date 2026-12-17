@@ -88,7 +88,7 @@ function StepThree() {
                 ))}
             </div>
             <div className="flex flex-wrap gap-1.5 justify-center pt-1">
-                {['Clarity', 'Eye Contact', 'Confidence', 'Pace'].map((m) => (
+                {['Clarity', 'Examples', 'Structure', 'Pace'].map((m) => (
                     <span key={m} className="px-2.5 py-1 bg-white/8 border border-white/10 rounded-full text-[11px] text-white/55">
                         {m}
                     </span>

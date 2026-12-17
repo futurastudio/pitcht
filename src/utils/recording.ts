@@ -58,3 +58,10 @@ export function recordingDurationLabel(recordings: { duration: number | null }[]
   if (!mins) return `${secs} sec`;
   return secs ? `${mins} min ${secs} sec` : `${mins} min`;
 }
+
+// A missing duration must never suppress coaching or create a fictitious pace.
+// Allow older, longer takes recovered from History.
+export function recordingSeconds(...sources: unknown[]) {
+  return sources.find((n): n is number =>
+    typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 3600);
+}

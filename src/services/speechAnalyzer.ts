@@ -4,26 +4,21 @@
  */
 
 export interface SpeechMetrics {
-  wordsPerMinute: number;
+  wordsPerMinute?: number;
   totalWords: number;
   fillerWordCount: number;
   fillerWords: { word: string; count: number }[];
   speakingTime: number; // in seconds
   averagePauseDuration?: number;
   clarityScore: number; // 0-100
-  pacingScore: number; // 0-100
+  pacingScore?: number; // 0-100
 }
 
-// Common filler words and phrases
-const FILLER_WORDS = [
-  'um', 'uh', 'uhm', 'hmm',
-  'like', 'you know', 'kind of', 'sort of',
-  'actually', 'basically', 'literally', 'honestly', 'I mean',
-  'right', 'okay', 'so', 'well', 'just',
-  'really', 'very', 'quite', 'pretty much',
-  'you see', 'you know what I mean', 'at the end of the day',
-  'to be honest', 'if you will', 'as it were'
-];
+// Count distinctive hesitation sounds only. Words like "right", "so" and
+// "like" carry meaning, and a transcript cannot reliably disambiguate them.
+export function hesitationParts(text: string) {
+  return text.split(/(\b(?:umm?|uhh?|uhm)\b)/gi);
+}
 
 /**
  * Analyze a transcript for speech metrics
@@ -37,13 +32,13 @@ export function analyzeSpeech(transcript: string, duration?: number): SpeechMetr
 
   if (!cleanedTranscript) {
     return {
-      wordsPerMinute: 0,
+      wordsPerMinute: undefined,
       totalWords: 0,
       fillerWordCount: 0,
       fillerWords: [],
       speakingTime: duration || 0,
       clarityScore: 0,
-      pacingScore: 0,
+      pacingScore: undefined,
     };
   }
 
@@ -52,8 +47,8 @@ export function analyzeSpeech(transcript: string, duration?: number): SpeechMetr
   const totalWords = words.length;
 
   // Calculate speaking time and WPM
-  const speakingTime = duration || estimateSpeakingTime(totalWords);
-  const wordsPerMinute = speakingTime > 0 ? Math.round((totalWords / speakingTime) * 60) : 0;
+  const speakingTime = duration && Number.isFinite(duration) && duration > 0 ? duration : 0;
+  const wordsPerMinute = speakingTime > 0 ? Math.round((totalWords / speakingTime) * 60) : undefined;
 
   // Detect filler words
   const { count: fillerWordCount, details: fillerWords } = detectFillerWords(cleanedTranscript);
@@ -63,7 +58,7 @@ export function analyzeSpeech(transcript: string, duration?: number): SpeechMetr
   const clarityScore = calculateClarityScore(fillerWordRatio);
 
   // Calculate pacing score (based on WPM - ideal is 120-150 WPM)
-  const pacingScore = calculatePacingScore(wordsPerMinute);
+  const pacingScore = wordsPerMinute == null ? undefined : calculatePacingScore(wordsPerMinute);
 
   return {
     wordsPerMinute,
@@ -83,20 +78,12 @@ function detectFillerWords(transcript: string): {
   count: number;
   details: { word: string; count: number }[];
 } {
-  const lowerTranscript = transcript.toLowerCase();
   const fillerWordMap = new Map<string, number>();
-
-  // Check for each filler word/phrase
-  for (const filler of FILLER_WORDS) {
-    // Use word boundaries to match whole words/phrases
-    const regex = new RegExp(`\\b${filler.replace(/\s+/g, '\\s+')}\\b`, 'gi');
-    const matches = lowerTranscript.match(regex);
-    const count = matches ? matches.length : 0;
-
-    if (count > 0) {
-      fillerWordMap.set(filler, count);
-    }
-  }
+  hesitationParts(transcript).forEach((word, i) => {
+    if (i % 2 === 0) return;
+    const key = word.toLowerCase();
+    fillerWordMap.set(key, (fillerWordMap.get(key) ?? 0) + 1);
+  });
 
   // Convert to array and sort by count (descending)
   const details = Array.from(fillerWordMap.entries())
@@ -106,15 +93,6 @@ function detectFillerWords(transcript: string): {
   const totalCount = details.reduce((sum, item) => sum + item.count, 0);
 
   return { count: totalCount, details };
-}
-
-/**
- * Estimate speaking time based on word count (if duration not provided)
- * Average speaking rate is ~150 words per minute
- */
-function estimateSpeakingTime(wordCount: number): number {
-  const averageWPM = 150;
-  return Math.round((wordCount / averageWPM) * 60); // in seconds
 }
 
 /**
@@ -169,7 +147,7 @@ function calculatePacingScore(wpm: number): number {
  */
 export function getPacingFeedback(wpm: number): string {
   if (wpm === 0) return 'No speech detected';
-  if (wpm < 100) return 'Too slow - try to speak more confidently';
+  if (wpm < 100) return 'Listen for pauses that interrupt a thought';
   if (wpm >= 100 && wpm < 120) return 'Slightly slow - good for emphasis';
   if (wpm >= 120 && wpm <= 150) return 'Excellent pacing';
   if (wpm > 150 && wpm <= 180) return 'Slightly fast - ensure clarity';

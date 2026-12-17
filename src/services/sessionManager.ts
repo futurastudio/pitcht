@@ -51,9 +51,6 @@ export interface RecordingMetrics {
   // Video metrics (Sprint 4/5A)
   eyeContactPercentage?: number;
   gazeStability?: number;
-  dominantEmotion?: string;
-  emotionConfidence?: number;
-  presenceScore?: number;
 }
 
 /**
@@ -100,9 +97,6 @@ async function confirmTake(take: Take, metrics: RecordingMetrics = {}) {
     p_metrics: {
       eye_contact_percentage: rounded(metrics.eyeContactPercentage),
       gaze_stability: rounded(metrics.gazeStability),
-      dominant_emotion: metrics.dominantEmotion,
-      emotion_confidence: rounded(metrics.emotionConfidence),
-      presence_score: rounded(metrics.presenceScore),
     },
   });
   if (error || data !== take.p_id) throw new Error('Could not confirm the uploaded answer.');
@@ -130,7 +124,7 @@ export async function saveRecording(
   takeIds.set(videoBlob, id);
   const take: Take = {
     p_id: id, p_session: sessionId, p_question: questionId, p_bytes: videoBlob.size,
-    p_duration: Math.round(duration), p_extension: recordingFormat(videoBlob.type).extension,
+    p_duration: duration > 0 ? Math.max(1, Math.round(duration)) : 0, p_extension: recordingFormat(videoBlob.type).extension,
   };
   const key = pendingKey(userId, sessionId);
   try { sessionStorage.setItem(key, JSON.stringify(take)); } catch { /* In-memory retry still works. */ }
@@ -172,9 +166,9 @@ export async function saveAnalysis(
     .insert({
       recording_id: recordingId,
       overall_score: feedback.overallScore,
-      content_score: feedback.contentScore || null,           // NEW
-      communication_score: feedback.communicationScore || null, // NEW
-      delivery_score: feedback.deliveryScore || null,          // NEW
+      content_score: feedback.contentScore ?? null,           // NEW
+      communication_score: feedback.communicationScore ?? null, // NEW
+      delivery_score: feedback.deliveryScore ?? null,          // NEW
       summary: feedback.summary,
       communication_patterns: feedback.communicationPatterns || null, // NEW
       strengths: feedback.strengths,

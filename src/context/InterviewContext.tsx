@@ -13,11 +13,12 @@ export interface Recording {
     questionId: string;
     questionText: string;
     processing?: boolean;
+    feedbackWaitSeconds?: number; // In-memory only, measured from confirmed save to validated feedback.
     coach?: Pick<FeedbackResponse, 'summary' | 'improvements' | 'strengths'>;
     videoUrl?: string; // Private Supabase storage path for replay
     recordingId?: string; // Database recording ID - for saving analyses
     timestamp: number;
-    transcript?: string; // Transcription from Whisper API
+    transcript?: string; // Speech transcript
     duration?: number; // Duration in seconds
     videoBlob?: Blob; // Video blob for upload (Sprint 5B)
     // Speech Analysis Metrics
@@ -28,9 +29,6 @@ export interface Recording {
     // Sprint 4: Video Analysis Metrics
     eyeContactPercentage?: number; // 0-100
     gazeStability?: number; // 0-100
-    dominantEmotion?: string; // e.g., 'confident', 'neutral', 'nervous'
-    emotionConfidence?: number; // 0-100
-    presenceScore?: number; // 0-100 (combined eye contact + emotion)
 }
 
 interface InterviewContextType {
@@ -204,9 +202,6 @@ function AccountInterview({ children }: { children: ReactNode }) {
                         // Video metrics
                         eyeContactPercentage: recording.eyeContactPercentage,
                         gazeStability: recording.gazeStability,
-                        dominantEmotion: recording.dominantEmotion,
-                        emotionConfidence: recording.emotionConfidence,
-                        presenceScore: recording.presenceScore,
                     }
                 );
 

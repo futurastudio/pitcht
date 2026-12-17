@@ -2,7 +2,7 @@
  * diagnosisTaxonomy.ts
  *
  * Single source of truth for the 8 observable pitch-pattern keys used by:
- *  - The Claude generateFeedback prompt builder (DIAGNOSIS_PROMPT_BLOCK)
+ *  - The coaching response validator
  *  - The DiagnosisCallout UI component (labels, drill defaults)
  *
  * No imports -- fully self-contained.
@@ -31,7 +31,7 @@ export interface Diagnosis {
   patternLabel: string;
   oneLineFix: string;         // <120 chars
   evidenceQuote: string;      // <200 chars, exact transcript span
-  evidenceTimestamp?: number; // seconds into recording (optional -- only when Claude can confidently estimate)
+  evidenceTimestamp?: number; // Historical records only
   drill: {
     title: string;
     durationMinutes: number;  // 1-5
@@ -126,48 +126,3 @@ export const DIAGNOSIS_PATTERNS: Record<DiagnosisPattern, PatternDefinition> = {
     defaultDrillMinutes: 2,
   },
 };
-
-// ---------------------------------------------------------------------------
-// 4. DIAGNOSIS_PROMPT_BLOCK -- embedded verbatim into the Claude generateFeedback prompt
-// ---------------------------------------------------------------------------
-
-const _patternLines = Object.values(DIAGNOSIS_PATTERNS)
-  .map((p) => `  ${p.key} -- ${p.label}: ${p.definition}`)
-  .join('\n');
-
-export const DIAGNOSIS_PROMPT_BLOCK: string = `
----
-DIAGNOSIS INSTRUCTIONS (read carefully before responding):
-
-Identify the SINGLE most-impactful observable pattern from the list below that hurt this interview answer.
-If the answer was genuinely strong and no pattern clearly applies, omit the "diagnosis" key entirely from your JSON response -- do not force a pattern.
-
-STRICT RULES:
-- Base your diagnosis ONLY on what is directly observable in the transcript text or the provided speech metrics (WPM, filler ratio).
-- NEVER speculate about the speaker's psychology, personality, emotional state, confidence level, status anxiety, or any internal state not visible in the transcript or metrics.
-- NEVER diagnose based on tone, voice quality, or non-verbal signals unless they are explicitly provided as a metric.
-- Your evidenceQuote MUST be an exact verbatim span copied from the transcript -- do not paraphrase or reconstruct it.
-- evidenceQuote must be under 200 characters.
-- oneLineFix must be under 120 characters and must be an actionable instruction, not a description of the problem.
-- evidenceTimestamp (seconds into the recording) is OPTIONAL -- only include it if you can confidently estimate it from speech pacing or a timestamp in the provided data.
-
-PATTERN LIST (key -- Label: definition):
-${_patternLines}
-
-REQUIRED JSON SHAPE (include as the "diagnosis" sub-key in your response object, or omit entirely if no pattern applies):
-{
-  "diagnosis": {
-    "pattern": "<one of the 8 keys above>",
-    "patternLabel": "<human-readable label, e.g. Buried lede>",
-    "oneLineFix": "<actionable fix, under 120 chars>",
-    "evidenceQuote": "<exact verbatim transcript span, under 200 chars>",
-    "evidenceTimestamp": "<number of seconds -- OPTIONAL, omit if uncertain>",
-    "drill": {
-      "title": "<action verb phrase, 4-8 words>",
-      "durationMinutes": "<integer 1-5>",
-      "instructions": "<2-3 sentences telling the user exactly what to re-record or rehearse>"
-    }
-  }
-}
----
-`;

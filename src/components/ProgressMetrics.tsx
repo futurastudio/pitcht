@@ -71,13 +71,10 @@ export default function ProgressMetrics({ recordings }: ProgressMetricsProps) {
 
   if (clarityMetric) {
     dimensions.push({
-      label: 'Clarity',
+      label: 'Filler frequency score',
       key: 'clarity',
       metric: clarityMetric,
-      tip: (s: number) =>
-        s < 50
-          ? "Cut filler words — try pausing instead of 'um' or 'like'."
-          : 'Reduce filler words slightly and your clarity score will jump.',
+      tip: () => 'Listen to a transition. If a filler interrupts the thought, try a short pause there.',
     });
   }
 
@@ -86,22 +83,16 @@ export default function ProgressMetrics({ recordings }: ProgressMetricsProps) {
       label: 'Pacing',
       key: 'pacing',
       metric: pacingMetric,
-      tip: (s: number) =>
-        s < 50
-          ? 'Slow down — aim for 120–150 words per minute. Rushing loses your audience.'
-          : 'Aim for 120–150 words per minute. Slow down on key points for emphasis.',
+      tip: () => 'Replay a key sentence. Try a pause before the point you want the listener to remember.',
     });
   }
 
   if (eyeContactMetric) {
     dimensions.push({
-      label: 'Eye Contact',
+      label: 'Camera gaze estimate',
       key: 'eye_contact',
       metric: eyeContactMetric,
-      tip: (s: number) =>
-        s < 50
-          ? 'Look directly at the camera lens — not the screen. It reads as eye contact.'
-          : 'Hold camera focus through your full answer, especially at the start.',
+      tip: () => 'Screen position affects this estimate. Try moving your notes closer to the camera if that feels comfortable.',
     });
   }
 
@@ -183,6 +174,7 @@ export default function ProgressMetrics({ recordings }: ProgressMetricsProps) {
           </p>
         </div>
 
+        <p className="mb-3 text-xs text-white/65">New answers count hesitation sounds such as “um” and “uh”. Older answers also counted everyday words, so a lower count may reflect that change.</p>
         {/* Metric chips — one per available dimension + filler words */}
         <div className="flex flex-wrap gap-3">
           {dimensions.map(d => (
@@ -204,7 +196,7 @@ export default function ProgressMetrics({ recordings }: ProgressMetricsProps) {
           {/* Filler words — count metric, lower is better */}
           {fillerMetric && (
             <div className="bg-white/5 border border-white/10 rounded-xl px-4 py-3 flex-1 min-w-[90px]">
-              <div className="text-[11px] text-white/40 mb-1">Filler Words</div>
+              <div className="text-[11px] text-white/40 mb-1">Possible fillers</div>
               <div className="flex items-end gap-1.5">
                 <span className={`text-lg font-bold leading-none ${fillerColor(fillerMetric.avg)}`}>
                   {fillerMetric.avg}

@@ -1,14 +1,14 @@
 'use client';
 
 import { MAX_AUDIO_BYTES } from '@/utils/practiceLimits';
-import { ANSWER_SECONDS, captureIssue, isAudioPath, recordingFormat } from '@/utils/recording';
+import { ANSWER_SECONDS, captureIssue, isAudioPath, recordingFormat, recordingSeconds } from '@/utils/recording';
 import { apiFetch } from '@/utils/api';
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import AnswerCoach from '@/components/AnswerCoach';
-import { coachingContext } from '@/utils/coaching';
+import { coachingContext, retryEvidence } from '@/utils/coaching';
 import { supabase } from '@/services/supabase';
-import { coachingTip, sameQuestionTakes } from '@/utils/takes';
+import { coachingTip, sameQuestionTakes, followUpSource } from '@/utils/takes';
 import Prompter from '@/components/Prompter';
 import Controls from '@/components/Controls';
 import ContextModal from '@/components/ContextModal';
@@ -17,17 +17,15 @@ import type { EyeTrackingMetrics } from '@/services/faceTracker';
 import { useInterview } from '@/context/InterviewContext';
 import { useAuth } from '@/context/AuthContext';
 import { useCameraStatus } from '@/context/CameraContext';
-import { analyzeVideoFile } from '@/services/emotionAnalyzer';
-import { calculatePresenceScore } from '@/services/videoAnalyzer';
-import { analyzeSpeech, SpeechMetrics } from '@/services/speechAnalyzer';
-import { completeSession } from '@/services/sessionManager';
+import { analyzeSpeech } from '@/services/speechAnalyzer';
+import { completeSession, saveAnalysis } from '@/services/sessionManager';
 import { trackEvent, AnalyticsEvents } from '@/utils/analytics';
 import { toast } from 'sonner';
 import * as Sentry from '@sentry/nextjs';
 
 type CapturedTake = {
     blob: Blob; audioBlob: Blob; eyeTracking: EyeTrackingMetrics | null;
-    interrupted: boolean; timestamp: number;
+    interrupted: boolean; timestamp: number; seconds?: number;
 };
 
 export default function InterviewPage() {
@@ -46,6 +44,7 @@ export default function InterviewPage() {
     const [isContextModalOpen, setIsContextModalOpen] = useState(false);
     const [interviewContext, setInterviewContext] = useState('');
     const [isTranscribing, setIsTranscribing] = useState(false);
+    const recordingStart = useRef<number | null>(null);
     const [recordingDuration, setRecordingDuration] = useState(0);
     const [sessionElapsed, setSessionElapsed] = useState(0); // Total session time in seconds
     const [countdown, setCountdown] = useState<number | null>(null); // Countdown before recording starts
@@ -238,7 +237,7 @@ export default function InterviewPage() {
     };
 
     // Helper function to transcribe audio
-    const transcribeRecording = async (audioBlob: Blob): Promise<{ transcript: string; duration?: number }> => {
+    const transcribeRecording = async (audioBlob: Blob, seconds?: number): Promise<{ transcript: string; duration?: number }> => {
         try {
             setIsTranscribing(true);
 
@@ -258,10 +257,7 @@ export default function InterviewPage() {
                     const audioFile = new File([audioBlob], 'speech.' + format.extension, { type: format.type });
                     formData.append('audio', audioFile);
 
-                    // Optional: Add context as prompt for better accuracy
-                    if (currentQuestion) {
-                        formData.append('prompt', currentQuestion.text);
-                    }
+                    if (seconds) formData.append('duration', String(seconds));
 
                     // Call transcribe API
                     const response = await apiFetch('/api/transcribe', {
@@ -290,7 +286,7 @@ export default function InterviewPage() {
 
             return {
                 transcript: result.transcript,
-                duration: result.duration,
+                duration: recordingSeconds(seconds, result.duration),
             };
         } catch (error) {
             console.error('Error transcribing audio after retries:', error);
@@ -314,17 +310,10 @@ export default function InterviewPage() {
     // Helper function to generate AI feedback
     const generateAIFeedback = async (
         recordingId: string,
+        savedAt: number,
         questionText: string,
         transcript: string,
-        duration: number,
-        speechMetrics: SpeechMetrics,
-        videoMetrics?: {
-            eyeContactPercentage?: number;
-            gazeStability?: number;
-            dominantEmotion?: string;
-            emotionConfidence?: number;
-            presenceScore?: number;
-        }
+        duration?: number,
     ): Promise<void> => {
         try {
             // Get auth token for the API call
@@ -346,15 +335,9 @@ export default function InterviewPage() {
                     questionText: questionText,
                     transcript: transcript,
                     context: coachingContext(sessionContext, interviewContext,
-                        previous?.transcript, coachingTip(previous?.coach?.improvements)?.suggestion),
-                    duration: duration,
-                    wordsPerMinute: speechMetrics.wordsPerMinute,
-                    fillerWordCount: speechMetrics.fillerWordCount,
-                    clarityScore: speechMetrics.clarityScore,
-                    pacingScore: speechMetrics.pacingScore,
-                    eyeContactPercentage: videoMetrics?.eyeContactPercentage,
-                    dominantEmotion: videoMetrics?.dominantEmotion,
-                    presenceScore: videoMetrics?.presenceScore,
+                        single && currentQuestionIndex === 1 ? followUpSource(recordings, questions[0].id, questionText) : undefined),
+                    retry: retryEvidence(previous?.transcript, transcript, coachingTip(previous?.coach?.improvements)?.suggestion),
+                    duration,
                 }),
             });
 
@@ -364,42 +347,15 @@ export default function InterviewPage() {
 
             const feedback = await response.json();
 
-            // Save to analyses table. Idempotency guard (audit finding N3): the
-            // analysis page can independently generate+save for the same
-            // recording, so skip if a row already exists and tolerate a
-            // concurrent-writer unique violation (23505) once the unique index
-            // is applied in prod (scripts/audit-fix-analyses-dedup.sql).
-            const { supabase } = await import('@/services/supabase');
-            const { data: existing } = await supabase
-                .from('analyses')
-                .select('id')
-                .eq('recording_id', recordingId)
-                .limit(1);
-
-            if (existing && existing.length > 0) {
-                return;
+            // Show the validated tip while Finish still waits for the analysis save.
+            updateRecording(recordingId, {
+                coach: feedback, feedbackWaitSeconds: Math.round((performance.now() - savedAt) / 1000),
+            });
+            try {
+                await saveAnalysis(recordingId, feedback);
+            } catch {
+                toast.error('Your answer is saved, but this tip could not be saved. Open the review to try again.');
             }
-
-            const { error } = await supabase
-                .from('analyses')
-                .insert({
-                    recording_id: recordingId,
-                    overall_score: feedback.overallScore,
-                    content_score: feedback.contentScore,
-                    communication_score: feedback.communicationScore,
-                    delivery_score: feedback.deliveryScore,
-                    summary: feedback.summary,
-                    communication_patterns: feedback.communicationPatterns,
-                    strengths: feedback.strengths,
-                    improvements: feedback.improvements,
-                    next_steps: feedback.nextSteps,
-                });
-
-            if (error && error.code !== '23505') {
-                console.error('Failed to save feedback to database:', error);
-                throw error;
-            }
-            updateRecording(recordingId, { coach: feedback });
         } catch (error) {
             console.error('Error generating AI feedback:', error);
             toast.error('Feedback Generation Failed', {
@@ -446,8 +402,11 @@ export default function InterviewPage() {
         setIsRecording(false);
         let captured: Blob | undefined;
         try {
+            const seconds = recordingStart.current == null ? undefined :
+                recordingSeconds((performance.now() - recordingStart.current) / 1000);
+            recordingStart.current = null;
             // @ts-expect-error -- window.stopRecording injected by VideoFeed component
-            const capture: CapturedTake = previous ?? { ...await window.stopRecording(), interrupted, timestamp: Date.now() };
+            const capture: CapturedTake = previous ?? { ...await window.stopRecording(), seconds, interrupted, timestamp: Date.now() };
             const { blob, audioBlob, eyeTracking } = capture;
             captured = blob;
 
@@ -456,26 +415,6 @@ export default function InterviewPage() {
                 if (blob.size) setRecovery({ extension: recordingFormat(blob.type).extension, url: URL.createObjectURL(blob), reason: issue });
                 else toast.error(issue);
                 return;
-            }
-
-            // Older desktop clients expose a native save hook. Only persist the account copy.
-            // Read emotion snapshot from the in-browser FaceTrackerService.
-            // Works identically on web and Electron — no external service.
-            let emotionData: Awaited<ReturnType<typeof analyzeVideoFile>> = null;
-            try {
-                if (!audioOnly) emotionData = await analyzeVideoFile(blob);
-            } catch (error) {
-                console.error('Emotion read failed:', error);
-            }
-
-            // Combine eye-contact + emotion into a single presence score
-            let presenceScore: number | undefined;
-            if (eyeTracking && emotionData) {
-                presenceScore = calculatePresenceScore(
-                    eyeTracking.eyeContactPercentage,
-                    emotionData.dominantEmotion,
-                    emotionData.confidence
-                );
             }
 
             // Persist to Supabase via InterviewContext.addRecording — this
@@ -489,7 +428,7 @@ export default function InterviewPage() {
                     questionText: currentQuestion.text,
                     timestamp: capture.timestamp,
                     transcript: undefined,
-                    duration: recordingDuration,
+                    duration: capture.seconds,
                     videoBlob: blob,
                     wordsPerMinute: undefined,
                     fillerWordCount: undefined,
@@ -497,9 +436,6 @@ export default function InterviewPage() {
                     pacingScore: undefined,
                     eyeContactPercentage: eyeTracking?.eyeContactPercentage,
                     gazeStability: eyeTracking?.gazeStability,
-                    dominantEmotion: emotionData?.dominantEmotion,
-                    emotionConfidence: emotionData?.confidence,
-                    presenceScore,
                 });
 
                 savedRecordingId = recording?.recordingId;
@@ -508,19 +444,20 @@ export default function InterviewPage() {
                 // Only runs if we have a DB row to update.
                 if (savedRecordingId) {
                     updateRecording(savedRecordingId, { processing: true });
-                    const transcriptionPromise = transcribeRecording(audioBlob);
+                    const savedAt = performance.now();
+                    const transcriptionPromise = transcribeRecording(audioBlob, capture.seconds);
                     // Capture in a const so TS narrows inside the async callback
                     const recordingIdForPipeline: string = savedRecordingId;
                     pendingTranscriptionsRef.current += 1;
                     const dbUpdatePromise: Promise<void> = transcriptionPromise.then(async ({ transcript, duration }) => {
-                        if (!transcript || !duration) return;
+                        if (!transcript?.trim()) return;
 
                         const speechMetrics = analyzeSpeech(transcript, duration);
                         try {
                             const { supabase: sb } = await import('@/services/supabase');
                             const updateData = {
                                 transcript: transcript || null,
-                                duration: Math.round(duration),
+                                duration: duration ? Math.max(1, Math.round(duration)) : undefined,
                                 words_per_minute: speechMetrics.wordsPerMinute !== undefined ? Math.max(0, Math.min(400, Math.round(speechMetrics.wordsPerMinute))) : null,
                                 filler_word_count: speechMetrics.fillerWordCount !== undefined ? Math.max(0, Math.round(speechMetrics.fillerWordCount)) : null,
                                 clarity_score: speechMetrics.clarityScore !== undefined ? Math.max(0, Math.min(100, Math.round(speechMetrics.clarityScore))) : null,
@@ -543,20 +480,7 @@ export default function InterviewPage() {
                                 ...speechMetrics,
                             });
 
-                            await generateAIFeedback(
-                                recordingIdForPipeline,
-                                currentQuestion.text,
-                                transcript,
-                                duration,
-                                speechMetrics,
-                                {
-                                    eyeContactPercentage: eyeTracking?.eyeContactPercentage,
-                                    gazeStability: eyeTracking?.gazeStability,
-                                    dominantEmotion: emotionData?.dominantEmotion,
-                                    emotionConfidence: emotionData?.confidence,
-                                    presenceScore,
-                                }
-                            );
+                            await generateAIFeedback(recordingIdForPipeline, savedAt, currentQuestion.text, transcript, duration);
                         } catch (error) {
                             console.error('Error updating recording:', error);
                             Sentry.captureException(error, {
@@ -668,6 +592,7 @@ export default function InterviewPage() {
             try {
                 // @ts-expect-error -- window.startRecording injected by VideoFeed component
                 window.startRecording();
+                recordingStart.current = performance.now();
                 setRecordingDuration(0);
                 setIsRecording(true);
             } catch {

@@ -34,7 +34,7 @@ function Take({ take, index }: { take: Recording; index: number }) {
             {replay && isAudioPath(take.videoUrl) && <audio controls className="mt-3 w-full" src={replay} onError={() => { setFailed(true); setReplay(''); }} />}
             {replay && !isAudioPath(take.videoUrl) && <video controls playsInline className="mt-3 w-full rounded-xl" src={replay} onError={() => { setFailed(true); setReplay(''); }} />}
             {failed && <p role="alert">Replay unavailable. Try again.</p>}
-            <p className="mt-2 text-xs text-white/65">{take.wordsPerMinute ?? '—'} words/min · {take.fillerWordCount ?? '—'} fillers</p>
+            <p className="mt-2 text-xs text-white/65">{take.wordsPerMinute ?? '—'} words/min · {take.fillerWordCount ?? '—'} possible fillers</p>
             <p className="mt-4 max-h-56 overflow-auto whitespace-pre-wrap text-sm leading-6 text-white/90 [overflow-wrap:anywhere]">{take.transcript || (take.processing ? 'Transcribing…' : 'Transcript unavailable')}</p>
             {take.coach?.summary && <p className="mt-4 border-t border-white/10 pt-3 text-sm text-sky-100">{take.coach.summary}</p>}
         </article>
@@ -59,7 +59,7 @@ export default function AnswerCoach({ question, takes, onRetry, onFinish, onFoll
         if (!latest.coach || viewed.current) return;
         viewed.current = true;
         trackEvent('coaching_viewed', {
-            take: takes.length, seconds_to_tip: takes.length === 1 ? takeTipTime() : undefined,
+            take: takes.length, seconds: latest.feedbackWaitSeconds, seconds_to_tip: takes.length === 1 ? takeTipTime() : undefined,
             has_evidence: Boolean(tip?.evidence), has_follow_up: Boolean(tip?.followUp && onFollowUp),
         });
     }, [latest, takes.length, tip, onFollowUp]);
@@ -79,8 +79,12 @@ export default function AnswerCoach({ question, takes, onRetry, onFinish, onFoll
                         <h2 className="text-xs font-semibold uppercase tracking-widest text-sky-200">Try this on your next take</h2>
                         {tip.evidence && <blockquote className="mt-3 border-l-2 border-sky-300/60 pl-3 text-sm text-white/80">“{tip.evidence}”</blockquote>}
                         <p className="my-3 text-xl leading-snug">{tip.suggestion}</p>
+                        {tip.example && <details className="my-4 text-sm text-sky-100">
+                            <summary className="cursor-pointer">See a way to start</summary>
+                            <p className="mt-2 leading-relaxed">{tip.example}</p>
+                        </details>}
                         {latest.coach?.strengths?.[0]?.detail && <p className="text-sm text-white/80"><strong>Keep doing this. </strong>{latest.coach.strengths[0].detail}</p>}
-                    </> : latest.processing ? 'Finding one thing to work on…' :
+                    </> : latest.processing ? (latest.transcript ? 'Choosing one change for your next take…' : 'Transcribing your answer…') :
                         latest.coach?.summary || 'Coaching is unavailable for this take. Your recording is saved. Finish to retry processing in the review.'}
                 </section>
                 <div className="flex flex-wrap gap-3">
