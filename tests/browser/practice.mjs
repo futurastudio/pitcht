@@ -374,7 +374,13 @@ async function mock(route) {
       await expect(/Preview camera and mic/);
       assert.equal(await page.locator('video').count(), 0);
 
+      await click(/Browse without recording/);
+      await expect(/Browsing only\. Your camera and microphone are off/);
+      assert.equal(captures.length, 0);
+      await click(/Set up camera and mic/);
       await click(voice ? /Use microphone only/ : /Preview camera and mic/);
+      await expect(voice ? /Camera off\. Pitcht saves your audio and transcript/ : /Pitcht saves your video, audio and transcript/);
+      assert.equal(await page.getByText(voice ? /Pitcht saves your video/ : /Pitcht saves your audio/).count(), 0);
       if (voice) {
         await expect(/Microphone only · Camera off/);
         assert.equal(await page.locator('video').count(), 0);
