@@ -1,0 +1,61 @@
+name: Pitcht health email
+run-name: Pitcht operator delivery
+
+# The public health workflow stays secret-free. Do not check out code or
+# read artifacts, branch names, event text or recipients from an upstream run.
+on:
+  workflow_dispatch:
+    inputs:
+      test_delivery:
+        type: boolean
+        description: Send one labeled test to the fixed Pitcht operator inbox
+        default: false
+        required: true
+  workflow_run:
+    workflows: [Pitcht health]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: >-
+      github.repository == 'futurastudio/pitcht' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.test_delivery == true) ||
+       (github.event_name == 'workflow_run' && vars.PITCHT_EMAIL_ALERTS == 'true' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.path == '.github/workflows/health.yml' &&
+        github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion == 'failure'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Send through Pitcht only
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+        run: |
+          node --input-type=module <<'NODE'
+          const { GITHUB_EVENT_NAME: event, GITHUB_RUN_ID: id, RESEND_API_KEY: key } = process.env;
+          if (!key || !/^\d+$/.test(id) || !['workflow_dispatch', 'workflow_run'].includes(event)) {
+            throw Error('Check operator delivery configuration.');
+          }
+          const test = event === 'workflow_dispatch';
+          const hour = new Date().toISOString().slice(0, 13);
+          const subject = test ? '[TEST] Pitcht monitoring email ' + id : 'Pitcht needs a health check';
+          const text = test
+            ? 'This is a delivery test from the Pitcht GitHub monitor. No outage was triggered. No action is needed. Run ' + id + '.'
+            : 'The scheduled Pitcht website check failed. Review the failing step before declaring an outage. https://github.com/futurastudio/pitcht/actions/workflows/health.yml';
+          const response = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            redirect: 'error',
+            signal: AbortSignal.timeout(15000),
+            headers: {
+              'Authorization': 'Bearer ' + key,
+              'Content-Type': 'application/json',
+              'Idempotency-Key': 'pitcht-health/' + (test ? 'drill-' + id : 'failed-' + hour)
+            },
+            body: JSON.stringify({ from: 'Pitcht Alerts <alerts@pitcht.us>', to: ['contact@pitcht.us'], subject, text })
+          });
+          if (!response.ok || !(await response.json()).id) throw Error('Operator email could not be confirmed. HTTP ' + response.status);
+          console.log('Operator email accepted. Verify receipt in the Pitcht inbox.');
+          NODE
