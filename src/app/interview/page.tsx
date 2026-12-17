@@ -926,7 +926,9 @@ export default function InterviewPage() {
 
             <p role="status" className="absolute bottom-1.5 left-1/2 -translate-x-1/2 z-20 w-[96%] max-w-xl rounded-xl bg-black/70 px-2 py-1 text-center text-[11px] leading-tight text-white">
                 {saving ? 'Saving your answer…' : !sessionId ? 'Preparing your session…' :
-                    'Video and audio are saved to your account for AI transcription and coaching. Answers stop at 3 min 30 sec.'}
+                    preview === 'browse' ? 'Browsing only. Your camera and microphone are off.' :
+                    audioOnly ? 'Camera off. Pitcht saves your audio and transcript for AI coaching. Answers stop at 3 min 30 sec.' :
+                    'Pitcht saves your video, audio and transcript for AI coaching. Answers stop at 3 min 30 sec.'}
             </p>
             <Controls
                 isRecording={isRecording}
