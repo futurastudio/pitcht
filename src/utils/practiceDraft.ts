@@ -5,6 +5,7 @@ export interface PracticeDraft {
   single: boolean;
   context: string;
   experience: string;
+  focus?: string;
 }
 const key = 'pitcht_setup_return';
 const maxAge = 10 * 60_000;
@@ -31,7 +32,8 @@ export function takeDraft(owner: string): PracticeDraft | undefined {
     const value = JSON.parse(sessionStorage.getItem(key) || 'null');
     if (value?.owner !== owner || !(Date.now() - value.at < maxAge)) return;
     const draft = value.draft;
-    if (typeof draft?.context === 'string' && typeof draft?.experience === 'string' &&
+    if ((draft?.focus == null || (typeof draft.focus === 'string' && draft.focus.length <= 100)) &&
+        typeof draft?.context === 'string' && typeof draft?.experience === 'string' &&
         typeof draft?.single === 'boolean' && ['job-interview','internship-interview','presentation'].includes(draft.type)) return draft;
   } catch { /* Continue to dashboard. */ }
   finally { rememberDraft(); }

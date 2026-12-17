@@ -87,8 +87,7 @@ export default function HistoryPage() {
         const mostRecent = data.length > 0 ? data[data.length - 1] : null;
         const hasIncompleteData = mostRecent !== null && (
           mostRecent.filler_word_count === null ||
-          mostRecent.clarity_score === null ||
-          mostRecent.pacing_score === null
+          mostRecent.clarity_score === null
         );
 
         // Auto-refresh every 3 seconds if incomplete data exists (max 10 retries = 30 seconds)

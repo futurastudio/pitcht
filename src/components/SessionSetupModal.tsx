@@ -31,6 +31,11 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
     const { user, subscriptionStatus } = useAuth();
     const [context, setContext] = useState(draft?.context ?? '');
     const [experience, setExperience] = useState(draft?.experience ?? '');
+    const [focus, setFocus] = useState(draft?.focus ?? '');
+    const goals = sessionType === 'presentation'
+        ? ['Open with a clear point', 'Explain a difficult idea', 'Handle a tough question', 'Ask for a decision']
+        : [...(sessionType === 'job-interview' ? ['Land my first job', 'Switch careers', 'Move into a more senior role', 'Interview for an internal promotion'] : ['Use an example from school', 'Talk about my first work experience']),
+            'Explain my own contribution', 'Keep my answers short', 'Ask the employer a question'];
     const [single, setSingle] = useState(draft?.single ?? false);
     const [isGenerating, setIsGenerating] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -65,7 +70,6 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
                 body: JSON.stringify({
                     sessionType: sessionType as SessionType,
                     context: contextValue.trim(),
-                    difficulty: 'intermediate',
                     mode: single ? 'single' : 'mock',
                 }),
             });
@@ -95,7 +99,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
      * Reads from component state directly — always uses current values.
      */
     const runStart = useCallback(async () => {
-        const description = practiceContext(context, experience);
+        const description = practiceContext(context, experience, focus);
         if (description.length > MAX_CONTEXT_CHARS) {
             setError('Please shorten your posting and notes to 20,000 characters combined.');
             return;
@@ -128,7 +132,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
         }
 
         await runGenerate(description);
-    }, [user, subscriptionStatus, experience, context, runGenerate]);
+    }, [user, subscriptionStatus, experience, context, focus, runGenerate]);
 
     // Login may publish its auth event before or after closing the dialog.
     // Resume exactly once after both steps have completed.
@@ -161,7 +165,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
         pendingResume.current = true;
     }, []);
 
-    const returnDraft = { type: sessionType as SessionType, context, single, experience };
+    const returnDraft = { type: sessionType as SessionType, context, single, experience, focus };
     // Early return AFTER all hooks — respects React rules of hooks
     if (!isOpen) return null;
 
@@ -182,7 +186,7 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
                             Preparing your practice…
                         </div>
                     ) : (
-                        <form onSubmit={event => { event.preventDefault(); void runStart(); }} className="space-y-5 text-white">
+                        <form onSubmit={event => { event.preventDefault(); void runStart(); }} className="space-y-4 text-white">
                             <h2 className="text-2xl font-semibold tracking-tight">{sessionTitle}</h2>
                             <div role="group" aria-label="Practice length" className="grid grid-cols-2 rounded-full bg-black/30 p-1">
                                 {['One question', 'Full mock'].map((label, index) => (
@@ -197,17 +201,25 @@ export default function SessionSetupModal({ isOpen, onClose, sessionType, sessio
                                 </label>
                                 <textarea id="posting" value={context} onChange={e => setContext(e.target.value)} maxLength={20000}
                                     className="block w-full rounded-2xl border border-white/20 bg-black/25 p-4 text-sm focus:outline-white/70"
-                                    placeholder={sessionType === 'presentation' ? 'A five-minute demo for my class' : 'Paste a posting or leave blank for general practice'} rows={4} />
+                                    placeholder={sessionType === 'presentation' ? 'A five-minute demo for my class' : 'Paste a posting or leave blank for general practice'} rows={3} />
                                 {sessionType !== 'presentation' && <button type="button" className="mt-2 text-sm text-sky-200 underline underline-offset-4"
                                     onClick={() => setContext('Sample role — Marketing ' + (sessionType === 'internship-interview' ? 'intern' : 'assistant') + ' at a local arts nonprofit. Plan student outreach, coordinate events with a small team and report what worked.')}>
                                     Use a sample posting
                                 </button>}
                             </div>
+                            <label htmlFor="focus" className="block text-sm font-medium">
+                                What do you want to work on? <span className="text-white/60"> · optional</span>
+                                <select id="focus" value={focus} onChange={e => setFocus(e.target.value)}
+                                    className="mt-2 block w-full rounded-2xl border border-white/20 bg-black/25 px-3 py-3 text-sm [color-scheme:dark]">
+                                    <option value="">Choose for me</option>
+                                    {goals.map(goal => <option key={goal} value={goal}>{goal}</option>)}
+                                </select>
+                            </label>
                             <label htmlFor="experience" className="block text-sm font-medium">
-                                {sessionType === 'presentation' ? 'What should your audience remember?' : 'A story you could tell'} <span className="text-white/60"> · optional</span>
+                                {sessionType === 'presentation' ? 'What should your audience remember?' : 'Your experience or a story you could tell'} <span className="text-white/60"> · optional</span>
                                 <textarea id="experience" value={experience} onChange={e => setExperience(e.target.value)} maxLength={600}
                                     className="mt-2 block w-full rounded-2xl border border-white/20 bg-black/25 px-4 py-3 text-sm"
-                                    placeholder={sessionType === 'presentation' ? 'The decision I want my audience to make…' : 'I organized a campus event or helped a classmate…'} rows={2} />
+                                    placeholder={sessionType === 'presentation' ? 'The decision I want my audience to make…' : sessionType === 'job-interview' ? 'I’ve managed a café for three years and want to move into customer support.' : 'I organized a campus event or helped a classmate…'} rows={2} />
                             </label>
                             <p className="text-xs text-white/75 leading-relaxed">
                                 Choose video or microphone only before recording. Pitcht saves your answers to your account for replay. AI uses your context, transcript and delivery metrics for coaching. Skip sensitive details.{' '}

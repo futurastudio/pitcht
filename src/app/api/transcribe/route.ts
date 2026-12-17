@@ -1,7 +1,8 @@
 import { verifiedAccount } from '@/services/practiceServer';
 import { MAX_AUDIO_BYTES } from '@/utils/practiceLimits';
 import { NextRequest, NextResponse } from 'next/server';
-import { transcribeAudio } from '@/services/whisper';
+import { transcribeAudio } from '@/services/transcription';
+import { recordingSeconds } from '@/utils/recording';
 import { analyzeSpeech } from '@/services/speechAnalyzer';
 import rateLimiter, { RateLimitPresets, formatResetTime } from '@/middleware/rateLimiter';
 
@@ -66,20 +67,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Transcribe audio using Whisper
+    const measured = formData?.get('duration');
     const result = await transcribeAudio(audioFile, {
       language: language || undefined,
-      prompt: prompt || undefined,
     });
 
-    // Analyze speech metrics from transcript
-    const speechMetrics = analyzeSpeech(result.text, result.duration || 0);
+    const duration = recordingSeconds(typeof measured === 'string' ? Number(measured) : undefined, result.duration);
+    const speechMetrics = analyzeSpeech(result.text, duration);
 
     // Return transcription result with speech metrics
     return NextResponse.json(
       {
         transcript: result.text,
-        duration: result.duration,
+        duration,
         language: result.language,
         speechMetrics: {
           wordsPerMinute: speechMetrics.wordsPerMinute,

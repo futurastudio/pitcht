@@ -28,13 +28,14 @@ try {
   });
   await page.goto(origin);
   await page.evaluate(()=>{
-    sessionStorage.setItem('pitcht_setup_return',JSON.stringify({at:Date.now(),draft:{type:'internship-interview',single:true,context:'Fictional campus role',experience:'Club volunteer'}}));
+    sessionStorage.setItem('pitcht_setup_return',JSON.stringify({at:Date.now(),draft:{type:'internship-interview',single:true,context:'Fictional campus role',experience:'Club volunteer',focus:'Explain my own contribution'}}));
   });
   const fixture = '#access_token=local-fixture&refresh_token=local-only&expires_in=3600&token_type=bearer';
   await page.goto(origin+'/auth/callback'+fixture);
   await page.locator('textarea').first().waitFor();
   assert.equal(await page.locator('textarea').first().inputValue(),'Fictional campus role');
   assert.equal(await page.locator('#experience').inputValue(),'Club volunteer');
+  assert.equal(await page.locator('#focus').inputValue(),'Explain my own contribution');
   assert.equal(page.url(),origin+'/');
   console.log('Google callback restored the same-tab setup');
   await page.goto(origin+'/auth/reset-password');

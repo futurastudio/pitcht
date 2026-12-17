@@ -141,7 +141,7 @@ async function mock(route) {
         transcript:
           'I planned a student event. I made the checklist and asked three students to help.' +
           (++count === 2 ? ' We filled every spot.' : ''),
-        duration: 8,
+        duration: count === 1 ? undefined : 8,
       });
     if (p.endsWith('generate-feedback')) {
       const body = req.postDataJSON();
@@ -406,6 +406,7 @@ async function mock(route) {
       await click(/^Practice one question/);
       await click(/^Use a sample/);
       await page.locator('#experience').fill('a club project');
+      await page.locator('#focus').selectOption({ label: 'Explain my own contribution' });
       await click(/^Start practice/);
       if (lostResponse) await click(/^Try again$/);
       await expect(/Preview camera and mic/);
@@ -458,12 +459,16 @@ async function mock(route) {
         assert.equal(tips.length,1);
         assert.equal(events.filter(e=>e.event==='practice_requested').length,1);
         assert.ok(tips[0].properties.seconds_to_tip > 0);
+        assert.ok(Number.isFinite(tips[0].properties.seconds));
         assert.ok(tips[0].properties.distinct_id);
-        assert.doesNotMatch(JSON.stringify(events), /a club project|fixture@example|checklist|\$current_url|\$pathname|\$referrer|\/interview|\$initial_|access_token/);
+        assert.doesNotMatch(JSON.stringify(events), /a club project|fixture@example|checklist|Explain my own contribution|\$current_url|\$pathname|\$referrer|\/interview|\$initial_|access_token/);
       }
       assert.equal(db.sessions.length, 1);
       assert.equal(observed[0].mode, 'single');
       assert.ok(observed[0].context.includes('a club project'));
+      assert.ok(observed[0].context.includes('Explain my own contribution'));
+      assert.equal(observed[1].context, observed[0].context);
+      assert.equal(observed[1].retry, undefined);
       await page.evaluate(() => {
         Object.defineProperty(document, 'hidden', {
           value: true,
@@ -487,13 +492,21 @@ async function mock(route) {
       await click(/Compare first/);
       await expect(/filled every spot/);
       await expect(/Name your personal contribution/);
-      assert.ok(observed[2].context.includes('Earlier take'));
+      assert.equal(observed[2].retry.wording, 'added');
+      assert.equal(observed[2].retry.transcript, undefined);
+      assert.equal(observed[2].retry.goal, 'Name your personal contribution.');
+      assert.ok(observed[2].duration > 0);
+      assert.equal(observed[2].dominantEmotion, undefined);
+      assert.equal(observed[2].presenceScore, undefined);
       assert.equal(completions, 0);
       await checkWidth();
       await click(/Answer follow-up/);
       await expect(/How did you choose/);
       await record();
       await expect(/Name your personal contribution/);
+      assert.equal(observed[3].retry, undefined);
+      assert.match(observed[3].context, /I made the checklist/);
+      assert.doesNotMatch(observed[3].context, /asked three students/);
       assert.equal(db.recordings.length, 3);
       assert.equal(db.questions.length, 2);
       assert.equal(db.recordings[0].question_id, db.recordings[1].question_id);
@@ -525,6 +538,8 @@ async function mock(route) {
     for (const history of [false, true]) {
       if (history) await page.goto(origin + '/session/' + sessionId);
       await expect(/Your example was specific/);
+      await expect(/What the recording shows/);
+      assert.equal(await page.getByText(/Overall Presence|projected authority|settle nerves/).count(), 0);
       const before = signingRequests;
       playback = 'missing';
       await click(/^Review Recording$/);
