@@ -1,3 +1,4 @@
+import { recordingFormat } from '@/utils/recording';
 /**
  * Session Manager Service
  * Handles all database operations for sessions, questions, recordings, and analyses
@@ -67,114 +68,76 @@ export async function createSession(
   userId: string,
   sessionType: SessionType,
   context: string,
-  questions: Question[]
+  questions: Question[],
+  requestId: string
 ): Promise<string> {
-  console.log(`📝 Creating session: ${sessionType}`);
-
-  // Insert session
-  const { data: session, error: sessionError } = await supabase
-    .from('sessions')
-    .insert({
-      user_id: userId,
-      session_type: sessionType,
-      context: context,
-      status: 'in_progress',
-    })
-    .select('id')
-    .single();
-
-  if (sessionError) {
-    console.error('Session creation error:', sessionError);
-    throw new Error(`Failed to create session: ${sessionError.message}`);
-  }
-
-  const sessionId = session.id;
-  console.log(`✅ Session created: ${sessionId}`);
-
-  // Insert questions
-  if (questions.length > 0) {
-    const questionsData = questions.map((q, index) => ({
-      id: q.id, // CRITICAL: Use the UUID from client-side question (generated in claude.ts)
-      session_id: sessionId,
-      question_text: q.text,
-      question_type: q.type,
-      difficulty: q.difficulty || 3,
-      position: index,
-    }));
-
-    const { error: questionsError } = await supabase
-      .from('questions')
-      .insert(questionsData);
-
-    if (questionsError) {
-      console.error('Questions insert error:', questionsError);
-      throw new Error(`Failed to save questions: ${questionsError.message}`);
-    }
-
-    console.log(`✅ ${questions.length} questions saved with IDs:`, questionsData.map(q => q.id));
-  }
-
-  return sessionId;
+  const { data, error } = await supabase.rpc('start_pitcht_session', {
+    p_id: requestId, p_owner: userId, p_type: sessionType, p_context: context,
+    p_questions: questions.map(({ id, text, type, difficulty }) => ({ id, text, type, difficulty: difficulty ?? 3 })),
+  });
+  if (error || data !== requestId) throw new Error('Could not confirm practice setup.');
+  return requestId;
 }
 
-/**
- * Save recording with video and metrics
- * @param userId - User ID
- * @param sessionId - Session ID
- * @param questionId - Question ID
- * @param videoBlob - Video blob to upload
- * @param transcript - Transcript text
- * @param duration - Recording duration in seconds
- * @param metrics - All metrics (speech + video)
- * @returns Object with recording ID and video URL (for analysis page playback)
- */
-export async function saveRecording(
-  userId: string,
-  sessionId: string,
-  questionId: string,
-  videoBlob: Blob,
-  transcript: string,
-  duration: number,
-  metrics: RecordingMetrics
-): Promise<{ id: string; videoUrl: string }> {
-  console.log(`💾 Saving recording for question: ${questionId}`);
+type Take = {
+  p_id: string; p_session: string; p_question: string; p_extension: string;
+  p_bytes: number; p_duration: number;
+};
+const takeIds = new WeakMap<Blob, string>();
+const pendingKey = (user: string, session: string) => 'pitcht_pending_take:' + user + ':' + session;
 
-  // Upload video to storage
-  const videoPath = await uploadVideo(userId, sessionId, videoBlob);
+function clearPending(key: string, id: string) {
+  try {
+    if (JSON.parse(sessionStorage.getItem(key) || 'null')?.p_id === id) sessionStorage.removeItem(key);
+  } catch { /* Restricted browser storage does not block an online save. */ }
+}
 
-  // Insert recording with all metrics
-  // Round all numeric values to integers (database expects INTEGER not FLOAT)
-  const { data: recording, error } = await supabase
-    .from('recordings')
-    .insert({
-      session_id: sessionId,
-      question_id: questionId,
-      video_url: videoPath,
-      transcript: transcript,
-      duration: Math.round(duration),
-      // Speech metrics (round to integers)
-      words_per_minute: metrics.wordsPerMinute != null ? Math.round(metrics.wordsPerMinute) : null,
-      filler_word_count: metrics.fillerWordCount != null ? Math.round(metrics.fillerWordCount) : null,
-      clarity_score: metrics.clarityScore != null ? Math.round(metrics.clarityScore) : null,
-      pacing_score: metrics.pacingScore != null ? Math.round(metrics.pacingScore) : null,
-      // Video metrics (round to integers)
-      eye_contact_percentage: metrics.eyeContactPercentage != null ? Math.round(metrics.eyeContactPercentage) : null,
-      gaze_stability: metrics.gazeStability != null ? Math.round(metrics.gazeStability) : null,
+async function confirmTake(take: Take, metrics: RecordingMetrics = {}) {
+  const rounded = (value?: number) => value == null ? null : Math.round(value);
+  const { data, error } = await supabase.rpc('save_pitcht_take', {
+    p_id: take.p_id, p_session: take.p_session, p_question: take.p_question,
+    p_extension: take.p_extension, p_duration: take.p_duration, p_bytes: take.p_bytes,
+    p_metrics: {
+      eye_contact_percentage: rounded(metrics.eyeContactPercentage),
+      gaze_stability: rounded(metrics.gazeStability),
       dominant_emotion: metrics.dominantEmotion,
-      emotion_confidence: metrics.emotionConfidence != null ? Math.round(metrics.emotionConfidence) : null,
-      presence_score: metrics.presenceScore != null ? Math.round(metrics.presenceScore) : null,
-    })
-    .select('id')
-    .single();
+      emotion_confidence: rounded(metrics.emotionConfidence),
+      presence_score: rounded(metrics.presenceScore),
+    },
+  });
+  if (error || data !== take.p_id) throw new Error('Could not confirm the uploaded answer.');
+}
 
-  if (error) {
-    console.error('Recording save error:', error);
-    throw new Error(`Failed to save recording: ${error.message}`);
-  }
+// This tab stores only the identifiers, format, size and duration of the pending
+// upload. The database checks the signed-in owner, question, file and byte count.
+export async function resumePendingTake(user: string, session: string): Promise<boolean> {
+  const key = pendingKey(user, session);
+  try {
+    const take: Take | null = JSON.parse(sessionStorage.getItem(key) || 'null');
+    if (!take || take.p_session !== session || typeof take.p_id !== 'string') return false;
+    await confirmTake(take);
+    clearPending(key, take.p_id);
+    return true;
+  } catch { return false; } // Keep the pointer for another online attempt.
+}
 
-  console.log(`✅ Recording saved: ${recording.id}, video URL: ${videoPath}`);
-  // Return both ID and video URL - videoUrl is CRITICAL for analysis page playback
-  return { id: recording.id, videoUrl: videoPath };
+export async function saveRecording(
+  userId: string, sessionId: string, questionId: string, videoBlob: Blob,
+  duration: number, metrics: RecordingMetrics
+): Promise<{ id: string; videoUrl: string }> {
+  const retry = takeIds.has(videoBlob);
+  const id = takeIds.get(videoBlob) ?? crypto.randomUUID();
+  takeIds.set(videoBlob, id);
+  const take: Take = {
+    p_id: id, p_session: sessionId, p_question: questionId, p_bytes: videoBlob.size,
+    p_duration: Math.round(duration), p_extension: recordingFormat(videoBlob.type).extension,
+  };
+  const key = pendingKey(userId, sessionId);
+  try { sessionStorage.setItem(key, JSON.stringify(take)); } catch { /* In-memory retry still works. */ }
+  const videoUrl = await uploadVideo(userId, sessionId, videoBlob, id, retry);
+  await confirmTake(take, metrics);
+  clearPending(key, id);
+  return { id, videoUrl };
 }
 
 /**

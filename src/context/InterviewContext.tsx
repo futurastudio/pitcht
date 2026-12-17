@@ -5,7 +5,7 @@ import * as Sentry from '@sentry/nextjs';
 import { cancelTipTimer } from '@/utils/measurement';
 import { trackEvent, AnalyticsEvents } from '@/utils/analytics';
 import { useAuth } from '@/context/AuthContext';
-import { createSession, getSessionDetails, saveRecording as saveRecordingToSupabase } from '@/services/sessionManager';
+import { createSession, getSessionDetails, resumePendingTake, saveRecording as saveRecordingToSupabase } from '@/services/sessionManager';
 import type { User } from '@supabase/supabase-js';
 import type { FeedbackResponse, Question, SessionType } from '@/types/interview';
 
@@ -49,6 +49,7 @@ interface InterviewContextType {
     sessionId: string | null;
     restoring: boolean;
     sessionFailed: boolean;
+    retrySession: () => void;
 }
 
 const InterviewContext = createContext<InterviewContextType | undefined>(undefined);
@@ -78,6 +79,7 @@ function AccountInterview({ children }: { children: ReactNode }) {
     const [recordings, setRecordings] = useState<Recording[]>([]);
     const [questions, setQuestions] = useState<Question[]>([]);
     const [sessionId, setSessionId] = useState<string | null>(null);
+    const requestId = useRef<string | null>(null);
     const isCreatingSessionRef = useRef(false);
 
     // Keep only a tab-local pointer. Never restore unowned legacy questions,
@@ -100,6 +102,7 @@ function AccountInterview({ children }: { children: ReactNode }) {
                     return;
                 }
                 if (window.location.pathname !== '/interview') return;
+                await resumePendingTake(ownerId, pointer.session);
                 const session = await getSessionDetails(pointer.session);
                 if (cancelled || generation.current !== version || session.user_id !== ownerId ||
                     session.id !== pointer.session || !session.questions?.length || session.status !== 'in_progress') return;
@@ -150,15 +153,17 @@ function AccountInterview({ children }: { children: ReactNode }) {
         async function initSession() {
             // Only create if we have: user, sessionType, questions, but no sessionId yet,
             // and no creation already in progress
-            if (user && sessionType && questions.length > 0 && !sessionId && !isCreatingSessionRef.current) {
+            if (user && sessionType && questions.length > 0 && !sessionId && !sessionFailed && !isCreatingSessionRef.current) {
                 isCreatingSessionRef.current = true;
                 const version = generation.current;
                 try {
+                    requestId.current ??= crypto.randomUUID();
                     const newSessionId = await createSession(
                         user.id,
                         sessionType as SessionType,
                         sessionContext || '',
-                        questions
+                        questions,
+                        requestId.current
                     );
                     if (generation.current === version) {
                         setSessionId(newSessionId);
@@ -177,7 +182,7 @@ function AccountInterview({ children }: { children: ReactNode }) {
             }
         }
         initSession();
-    }, [user, sessionType, sessionContext, questions, sessionId]);
+    }, [user, sessionType, sessionContext, questions, sessionId, sessionFailed]);
 
     const addRecording = async (recording: Recording): Promise<{ recordingId?: string }> => {
         const version = generation.current;
@@ -189,7 +194,6 @@ function AccountInterview({ children }: { children: ReactNode }) {
                     sessionId,
                     recording.questionId,
                     recording.videoBlob,
-                    recording.transcript || '',
                     recording.duration || 0,
                     {
                         // Speech metrics (from analyzeSpeech)
@@ -267,6 +271,7 @@ function AccountInterview({ children }: { children: ReactNode }) {
 
     const clearSession = () => {
         generation.current++;
+        requestId.current = null;
         isCreatingSessionRef.current = false;
         setSessionFailed(false);
         setSessionType(null);
@@ -325,6 +330,7 @@ function AccountInterview({ children }: { children: ReactNode }) {
             sessionId,
             restoring,
             sessionFailed,
+            retrySession: () => setSessionFailed(false),
         }}>
             {children}
         </InterviewContext.Provider>

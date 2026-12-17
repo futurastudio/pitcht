@@ -82,7 +82,7 @@ test('one synthetic interview through History and playback', async ({ page, base
     };
     stage = 'setup';
     await page.goto('/', { waitUntil: 'load' });
-    const textarea = page.locator('textarea').first();
+    const textarea = page.locator('#posting');
     // The server HTML can be visible before React attaches click handlers.
     await expect(async () => {
       if (!await textarea.isVisible()) await button(tileNames[fixture.sessionType]).click();
@@ -152,7 +152,7 @@ test('one synthetic interview through History and playback', async ({ page, base
 
     stage = 'playback';
     await button(/^review recording$/i).click();
-    const player = page.locator('video').first();
+    const player = page.locator('video[controls]').first();
     await expect(player).toBeVisible();
     await player.evaluate(async (video: HTMLVideoElement) => {
       video.muted = true;
