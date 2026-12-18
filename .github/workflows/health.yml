@@ -5,8 +5,8 @@ name: Pitcht health
 # from an independent runner to detect missing runs even when Actions is disabled.
 on:
   schedule:
-    # Four chances per hour, offset from round-number scheduler peaks.
-    - cron: '11,26,41,56 * * * *'
+    # Daily independent check at 14:11 UTC. Vercel handles hourly checks.
+    - cron: '11 14 * * *'
   workflow_dispatch:
     inputs:
       check_heartbeat:

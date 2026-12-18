@@ -24,7 +24,7 @@ const noDelay = async () => {};
 
 test('the scheduled job has no secrets, write permissions, email or paid flow', () => {
   const workflow = readFileSync('.github/workflows/health.yml', 'utf8');
-  assert.match(workflow, /cron: '11,26,41,56 \* \* \* \*'/);
+  assert.deepEqual(workflow.match(/- cron: .+/g), ["- cron: '11 14 * * *'"]);
   assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
   assert.match(workflow, /github\.event_name == 'workflow_dispatch' && inputs\.check_heartbeat/);
   assert.match(workflow, /run: node scripts\/audit-health\.ts\n/);
@@ -108,7 +108,9 @@ test('a manual run cannot obscure a suspended or stale GitHub schedule', async (
     created_at: new Date(now).toISOString(),
   };
   assert.equal(hasFreshSchedule({ workflow_runs: [run] }, now), true);
-  assert.equal(hasFreshSchedule({ workflow_runs: [run] }, now + 121 * 60_000), false);
+  const deadline = now + 48 * 60 * 60_000;
+  assert.equal(hasFreshSchedule({ workflow_runs: [run] }, deadline), true);
+  assert.equal(hasFreshSchedule({ workflow_runs: [run] }, deadline + 1), false);
   for (const changed of [{ event: 'workflow_dispatch' }, { head_branch: 'other' },
     { conclusion: 'failure' }, { status: 'queued' }, { created_at: 'invalid' }]) {
     assert.equal(hasFreshSchedule({ workflow_runs: [{ ...run, ...changed }] }, now), false);
@@ -120,7 +122,7 @@ test('a manual run cannot obscure a suspended or stale GitHub schedule', async (
     assert.equal(url.searchParams.get('event'), 'schedule');
     return Response.json({ workflow_runs: [] });
   }, noDelay);
-  assert.match(missing.join(' '), /inactivity/);
+  assert.match(missing.join(' '), /48 hours.*inactivity/);
   const unavailable = await checkUptime('--schedule-heartbeat', async () => Response.json({}, { status: 403 }), noDelay);
   assert.match(unavailable.join(' '), /Could not verify GitHub/);
 });
@@ -149,6 +151,6 @@ test('the independent clock is read-only, authenticated and records only a safe 
   assert.equal(urls.length, 4);
   const { crons } = JSON.parse(readFileSync('vercel.json', 'utf8'));
   assert.deepEqual(crons.filter((job: {path:string}) => job.path === '/api/cron/uptime'), [
-    { path: '/api/cron/uptime', schedule: '4,19,34,49 * * * *' },
+    { path: '/api/cron/uptime', schedule: '34 * * * *' },
   ]);
 });
