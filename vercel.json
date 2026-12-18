@@ -6,7 +6,7 @@
   "regions": ["iad1"],
   "crons": [
     { "path": "/api/cron/recording-backup", "schedule": "47 17 * * *" },
-    { "path": "/api/cron/uptime", "schedule": "4,19,34,49 * * * *" },
+    { "path": "/api/cron/uptime", "schedule": "34 * * * *" },
     {
       "path": "/api/cron/sms-check",
       "schedule": "0 */6 * * *"

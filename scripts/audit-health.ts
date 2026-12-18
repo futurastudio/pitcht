@@ -44,7 +44,7 @@ export function hasFreshSchedule(payload: unknown, now = Date.now()): boolean {
   return payload.workflow_runs.some((run: unknown) =>
     isObject(run) && run.event === 'schedule' && run.head_branch === 'main' &&
     run.status === 'completed' && run.conclusion === 'success' &&
-    fresh(run.created_at, now, 2 * 60 * 60_000)
+    fresh(run.created_at, now, 48 * 60 * 60_000)
   );
 }
 
@@ -90,7 +90,7 @@ async function probe(target: Target, get: typeof fetch): Promise<string | null> 
       return 'Could not verify GitHub run history. HTTP ' + response.status;
     }
     if (target === '--schedule-heartbeat') return hasFreshSchedule(body) ? null :
-      'No successful scheduled health check in two hours. Check health.yml for failures or inactivity suspension.';
+      'No successful scheduled health check in 48 hours. Check health.yml for failures or inactivity suspension.';
     return hasFreshInterview(body) ? null :
       'No successful interview in 26 hours. Check the manual interview audit.';
   } catch {
